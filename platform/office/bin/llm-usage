@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# llm-usage — расход подписки моделей OpenCode Go: доля окна 5 часов, недели и месяца и время сброса.
+# Для аудита финансиста и согласований; ключ берётся из окружения пода и не печатается.
+set -euo pipefail
+
+[ -n "${OPENCODE_GO_API_KEY:-}" ] || { echo "llm-usage: провайдер OpenCode Go не подключён — учёта расхода нет" >&2; exit 2; }
+curl -fsS -m 30 -A 'ai-native-office/1.0' -H "Authorization: Bearer ${OPENCODE_GO_API_KEY}" \
+  https://opencode.ai/inference/go/v1/usage \
+  | jq -r '.usage | [["rolling", "окно 5 ч"], ["weekly", "неделя"], ["monthly", "месяц"]][] as [$k, $name]
+           | select(has($k)) | "\($name): \(.[$k].percent) % объёма подписки, сброс \(.[$k].resetsAt)"' \
+  || { echo "llm-usage: учёт OpenCode Go не ответил" >&2; exit 1; }

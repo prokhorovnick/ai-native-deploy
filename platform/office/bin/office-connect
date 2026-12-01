@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# office-connect <сервер> — подключить офис к инфраструктуре на сервере (после platform-install), роль meta.
+#   1. ключи ролей (git, kubeconfig, Vault, Authelia) — из кластера в /var/run/office/roles;
+#   2. туннель WireGuard и DNS кластера (применяет корневая часть контейнера офиса, net.sh);
+#   3. задачи офиса — в Taskwarrior инфраструктуры; репозитории уже там (связки при установке) — сверка;
+#   4. офис переходит в режим cluster: рабочая копия и агенты — из git инфраструктуры.
+# Повторный запуск безопасен: обновляет ключи и туннель, задачи переносятся с теми же UUID.
+set -euo pipefail
+
+RUN=/var/run/office
+WG="${RUN}/wg"
+die() { printf 'office-connect: %s\n' "$*" >&2; exit 2; }
+say() { printf '%s\n' "$*"; }
+[ "${OFFICE_ROLE:-}" = meta ] || die "команда только для роли meta: as-role meta office-connect <сервер>"
+[ $# -eq 1 ] || die "использование: office-connect <сервер>"
+SRV="$1"
+[ -r "${RUN}/hosts/${SRV}" ] || die "нет сервера ${SRV}: as-role meta host add ${SRV} <адрес>"
+[ -s "${WG}/office.key" ] || die "нет ключа туннеля офиса: сначала as-role meta platform-install ${SRV}"
+read -r target _ < "${RUN}/hosts/${SRV}"
+ADDR="${target#*@}"
+SUDO='$([ "$(id -u)" = 0 ] || echo sudo)'
+remote() { host -s "$SRV" "$@"; }
+
+rc="$(remote "S=${SUDO}; \$S cat /var/log/ai-native-install.rc 2>/dev/null || echo нет")"
+[ "$rc" = 0 ] || die "установка на ${SRV} не завершена успешно (итог: ${rc}): as-role meta platform-install status ${SRV}"
+
+# 1. Ключи ролей из кластера
+say "1. ключи ролей"
+remote "S=${SUDO}; for s in role-ssh role-kubeconfigs role-vault-tokens role-authelia; do \$S k3s kubectl -n office get secret \$s -o json; done" \
+  | python3 -c '
+import json, os, sys, base64
+dec = json.JSONDecoder()
+text = sys.stdin.read()
+pos, dirs = 0, {"role-ssh": "ssh", "role-kubeconfigs": "kube", "role-vault-tokens": "vault", "role-authelia": "authelia"}
+count = {}
+while True:
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    if pos >= len(text):
+        break
+    obj, pos = dec.raw_decode(text, pos)
+    sub = dirs[obj["metadata"]["name"]]
+    d = os.path.join("/var/run/office/roles", sub)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    for key, val in obj.get("data", {}).items():
+        tmp = os.path.join(d, "." + key + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
+        with os.fdopen(fd, "wb") as f:
+            f.write(base64.b64decode(val))
+        os.replace(tmp, os.path.join(d, key))
+    count[sub] = len(obj.get("data", {}))
+print("   " + ", ".join(f"{k}: {v}" for k, v in sorted(count.items())))
+'
+
+# 2. Туннель и DNS
+say "2. туннель к ${ADDR}"
+srv_pub="$(remote "S=${SUDO}; \$S cat /etc/wireguard/office.pub")"
+dns="$(remote "S=${SUDO}; \$S k3s kubectl -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'")"
+before="$(cat "${RUN}/net/status" 2>/dev/null || true)"
+( umask 077
+  printf '[Interface]\nPrivateKey = %s\nAddress = 10.99.0.2/24\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:51820\nAllowedIPs = 10.99.0.0/24, 10.42.0.0/16, 10.43.0.0/16\nPersistentKeepalive = 25\n' \
+    "$(cat "${WG}/office.key")" "$srv_pub" "$ADDR" > "${RUN}/net/wg0.conf.tmp"
+  mv "${RUN}/net/wg0.conf.tmp" "${RUN}/net/wg0.conf"
+  printf '%s\n' "$dns" > "${RUN}/net/cluster-dns" )
+for _ in $(seq 1 24); do
+  st="$(cat "${RUN}/net/status" 2>/dev/null || true)"
+  [ "$st" != "$before" ] && case "$st" in *connected*|*error*) break ;; esac
+  sleep 5
+done
+st="$(cat "${RUN}/net/status" 2>/dev/null || true)"
+case "$st" in *connected*) say "   ${st#* }" ;; *) die "туннель не поднялся: ${st:-нет ответа сети офиса}" ;; esac
+for _ in $(seq 1 12); do
+  KUBECONFIG="${RUN}/roles/kube/office" kubectl -n office get pod taskwarrior-0 >/dev/null 2>&1 && break
+  sleep 5
+done
+KUBECONFIG="${RUN}/roles/kube/office" kubectl -n office get pod taskwarrior-0 >/dev/null 2>&1 \
+  || die "кластер через туннель не отвечает (kubernetes.default.svc)"
+say "   кластер отвечает через туннель"
+
+# 3. Репозитории и задачи
+say "3. репозитории и задачи"
+export GIT_SSH_COMMAND="ssh -i ${RUN}/roles/ssh/office -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${RUN}/roles/ssh/known_hosts"
+behind=()
+for g in "${HOME}"/git/*.git; do
+  [ -d "$g" ] || continue
+  r="$(basename "$g" .git)"
+  remote_main="$(git ls-remote "git@git.office.svc.cluster.local:${r}" refs/heads/main | cut -f1)"
+  local_main="$(git --git-dir="$g" rev-parse -q --verify refs/heads/main || true)"
+  if [ -z "$remote_main" ]; then
+    behind+=("${r}: в инфраструктуре пуст")
+  elif [ "$remote_main" != "$local_main" ] && ! git --git-dir="$g" merge-base --is-ancestor "$local_main" "$remote_main" 2>/dev/null; then
+    behind+=("${r}: в офисе есть коммиты после упаковки")
+  fi
+done
+unset GIT_SSH_COMMAND
+if [ "${#behind[@]}" -gt 0 ]; then
+  die "репозитории не совпадают: ${behind[*]}. Повторите as-role meta platform-install ${SRV} до подключения, ничего не меняя в офисе между шагами"
+fi
+say "   репозитории: в инфраструктуре все коммиты офиса"
+mode="$(cat "${RUN}/mode" 2>/dev/null || echo local)"
+if [ "$mode" = local ]; then
+  exported="$(mktemp)"
+  task rc.verbose=nothing export > "$exported"
+  n="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$exported")"
+  echo cluster > "${RUN}/mode"
+  if [ "$n" -gt 0 ]; then
+    task rc.verbose=nothing import < "$exported" >/dev/null || { echo local > "${RUN}/mode"; die "задачи не перенеслись"; }
+  fi
+  cp "$exported" "${RUN}/tasks-local-$(date -u +%Y%m%dT%H%M%SZ).json"
+  rm -f "$exported"
+  say "   задач перенесено: ${n} (копия базы офиса — в ${RUN})"
+fi
+echo cluster > "${RUN}/mode"
+
+# 4. Рабочая копия и агенты — из инфраструктуры
+say "4. рабочая копия и агенты"
+bash "${OFFICE_FILES:-/opt/office/files}/bootstrap.sh" --pull 2>&1 | sed 's/^/   /'
+python3 "${OFFICE_FILES:-/opt/office/files}/render_config.py" 2>&1 | sed 's/^/   /'
+. "${RUN}/infra.env" 2>/dev/null || true
+url="https://${INFRA_DOMAIN:-}"
+[ "${INFRA_LAB:-0}" = 1 ] && url="https://localtest.me:8443 (стенд)"
+[ -n "${INFRA_DOMAIN:-}" ] || [ "${INFRA_LAB:-0}" = 1 ] || url="http://${ADDR}"
+say "готово: офис работает с инфраструктурой на ${SRV}. OpenChamber через вход инфраструктуры: ${url}"

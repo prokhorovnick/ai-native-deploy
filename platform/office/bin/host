@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# host — серверы среды по SSH, только для роли meta (as-role meta host …).
+#   host key                            публичный ключ meta: заказчик добавляет его в authorized_keys сервера
+#   host add <имя> <адрес> [<польз.>]   записать сервер (пользователь по умолчанию root) и проверить вход
+#   host list                           записанные серверы
+#   host [-s <имя>] <команда…>          выполнить команду на сервере; без -s — на хосте офиса (пользователь meta)
+# Ключ хоста при `host add` запоминается по первому входу; отпечаток печатается — сверьте с заказчиком.
+set -euo pipefail
+
+META=/var/run/office/meta
+HOSTS=/var/run/office/hosts
+KEY="${META}/id_ed25519"
+KNOWN="${META}/known_hosts"
+
+die() { printf 'host: %s\n' "$*" >&2; exit 2; }
+
+if [ -n "${OFFICE_ROLE:-}" ] && [ "$OFFICE_ROLE" != "meta" ]; then
+  die "команда только для роли meta (сейчас ${OFFICE_ROLE})"
+fi
+[ $# -ge 1 ] || die "использование: as-role meta host key | add <имя> <адрес> [польз.] | list | [-s <имя>] <команда>"
+
+ssh_to() {  # ssh_to <польз.@адрес> <порт> <режим проверки ключа хоста> <команда…>
+  local target="$1" port="$2" check="$3"; shift 3
+  exec ssh -i "$KEY" -p "$port" -o UserKnownHostsFile="$KNOWN" -o IdentitiesOnly=yes -o BatchMode=yes \
+    -o StrictHostKeyChecking="$check" -o ConnectTimeout=15 -o ServerAliveInterval=30 "$target" "$@"
+}
+
+case "$1" in
+  key)
+    if [ ! -s "$KEY" ]; then
+      ssh-keygen -q -t ed25519 -N '' -C "meta@ai-native-office" -f "$KEY"
+    fi
+    cat "${KEY}.pub"
+    exit 0 ;;
+  add)
+    [ $# -ge 3 ] || die "использование: host add <имя> <адрес> [пользователь]"
+    name="$2"; addr="$3"; user="${4:-root}"
+    [[ "$name" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "имя сервера — латиница, цифры, дефис"
+    [[ "$addr" =~ ^[A-Za-z0-9.:-]+$ ]] || die "адрес неверного вида"
+    [ -s "$KEY" ] || die "нет ключа meta: сначала host key — и заказчик добавляет его на сервер"
+    port=22; case "$addr" in *:*) port="${addr##*:}"; addr="${addr%:*}" ;; esac
+    printf '%s@%s %s\n' "$user" "$addr" "$port" > "${HOSTS}/${name}"
+    if ! out="$(ssh -i "$KEY" -p "$port" -o UserKnownHostsFile="$KNOWN" -o IdentitiesOnly=yes -o BatchMode=yes \
+        -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "${user}@${addr}" \
+        'printf "%s, %s, ОЗУ %s МБ, %s vCPU\n" "$(. /etc/os-release; echo "$PRETTY_NAME")" "$(uname -m)" \
+           "$(awk "/MemTotal/ {print int(\$2/1024)}" /proc/meminfo)" "$(nproc)"' 2>&1)"; then
+      die "вход не удался: ${out##*$'\n'} — ключ meta добавлен на сервер? (host key)"
+    fi
+    echo "сервер ${name}: ${user}@${addr}:${port} — ${out}"
+    echo "отпечаток ключа сервера: $(ssh-keygen -l -F "$addr" -f "$KNOWN" 2>/dev/null | awk '/SHA256/ {print $3; exit}')"
+    exit 0 ;;
+  list)
+    for f in "$HOSTS"/*; do [ -e "$f" ] && printf '%s\t%s\n' "$(basename "$f")" "$(cat "$f")"; done
+    printf 'office\tmeta@%s 22 (хост офиса)\n' "${HOST_IP:-?}"
+    exit 0 ;;
+  -s)
+    [ $# -ge 3 ] || die "использование: host -s <имя> <команда>"
+    name="$2"; shift 2
+    [ -r "${HOSTS}/${name}" ] || die "нет сервера ${name}: host add ${name} <адрес>"
+    read -r target port < "${HOSTS}/${name}"
+    ssh_to "$target" "$port" yes "$@" ;;
+  *)
+    [ -n "${HOST_IP:-}" ] || die "не задан HOST_IP (адрес хоста офиса)"
+    ssh_to "meta@${HOST_IP}" 22 yes "$@" ;;
+esac

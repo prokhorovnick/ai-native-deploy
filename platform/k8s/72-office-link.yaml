@@ -1,0 +1,23 @@
+# Офис (OpenChamber с агентами) — на своём сервере, вне кластера; инфраструктура видит его через туннель WireGuard
+# (офис — 10.99.0.2). Service без селектора: вход (Gateway) ведёт Desktop заказчика на OpenChamber офиса по HTTPS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: openchamber
+  namespace: office
+spec:
+  ports:
+    - { name: http, port: 3000, targetPort: 3000 }
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: openchamber-office
+  namespace: office
+  labels:
+    kubernetes.io/service-name: openchamber
+addressType: IPv4
+ports:
+  - { name: http, port: 3000, protocol: TCP }
+endpoints:
+  - addresses: ["${OFFICE_WG_IP}"]

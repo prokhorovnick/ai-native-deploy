@@ -1,0 +1,95 @@
+# BuildKit без root: агенты собирают образы buildctl по tcp://buildkitd.infra.svc.cluster.local:1234.
+# Состояние — на PVC (overlayfs не работает поверх overlay корня узла).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: buildkitd
+  namespace: infra
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 6Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: buildkitd-config
+  namespace: infra
+data:
+  buildkitd.toml: |
+    [worker.oci]
+      gc = true
+      # кэш сборок не больше 2 ГБ (МБ)
+      gckeepstorage = 2000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: buildkitd
+  namespace: infra
+  labels: {app: buildkitd}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: buildkitd}
+  template:
+    metadata:
+      # Вне ambient-сетки: ztunnel принимает исходящее соединение сам и сбрасывает его, если адрес назначения
+      # недоступен, — клиент не пробует другие адреса. У реестров пакетов (PyPI на Fastly) из части сетей доступна
+      # половина адресов, и сборки падали. Клиенты (buildctl) подключаются к buildkitd обычным TCP.
+      labels: {app: buildkitd, istio.io/dataplane-mode: none}
+    spec:
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: buildkitd
+          image: ${BUILDKIT_IMAGE}
+          args:
+            - --addr
+            - unix:///run/user/1000/buildkit/buildkitd.sock
+            - --addr
+            - tcp://0.0.0.0:1234
+            - --config
+            - /etc/buildkit/buildkitd.toml
+            - --oci-worker-no-process-sandbox
+          ports:
+            - {name: grpc, containerPort: 1234}
+          readinessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 10
+          livenessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile: {type: Unconfined}
+            appArmorProfile: {type: Unconfined}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 1536Mi}
+          volumeMounts:
+            - {name: state, mountPath: /home/user/.local/share/buildkit}
+            - {name: config, mountPath: /etc/buildkit, readOnly: true}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: buildkitd}
+        - name: config
+          configMap: {name: buildkitd-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: buildkitd
+  namespace: infra
+  labels: {app: buildkitd}
+spec:
+  selector: {app: buildkitd}
+  ports:
+    - {name: grpc, port: 1234, targetPort: grpc}

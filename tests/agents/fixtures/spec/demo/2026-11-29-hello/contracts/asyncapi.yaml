@@ -1,0 +1,58 @@
+asyncapi: 3.0.0
+info:
+  title: demo hello events
+  version: 1.0.0
+channels:
+  helloEvents:
+    address: hello.events
+    messages:
+      HelloRequested:
+        $ref: "#/components/messages/HelloRequested"
+    bindings:
+      kafka:
+        partitions: 1
+        topicConfiguration:
+          retention.ms: 604800000
+operations:
+  sendHelloRequested:
+    action: send
+    summary: сервис hello (relay из outbox)
+    channel:
+      $ref: "#/channels/helloEvents"
+    messages:
+      - $ref: "#/channels/helloEvents/messages/HelloRequested"
+  receiveHelloRequested:
+    action: receive
+    summary: ETL hello-export, группа demo-hello-export
+    channel:
+      $ref: "#/channels/helloEvents"
+    messages:
+      - $ref: "#/channels/helloEvents/messages/HelloRequested"
+    bindings:
+      kafka:
+        groupId:
+          type: string
+          enum: [demo-hello-export]
+components:
+  messages:
+    HelloRequested:
+      name: HelloRequested
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: data.request_id
+      payload:
+        type: object
+        required: [id, source, type, version, created_at, data]
+        properties:
+          id: {type: string, format: uuid}
+          source: {type: string, const: demo}
+          type: {type: string, const: HelloRequested}
+          version: {type: string, const: "1.0"}
+          created_at: {type: string, format: date-time}
+          data:
+            type: object
+            required: [request_id]
+            properties:
+              request_id: {type: string, format: uuid}

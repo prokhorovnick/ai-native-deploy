@@ -1,0 +1,28 @@
+# Сервер с доменом: сертификат Let's Encrypt для входа (HTTP-01 через Gateway API).
+# cert-manager ставится только при --domain; локально и без домена вход на самоподписанном сертификате.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: cert-manager
+  namespace: kube-system
+spec:
+  repo: https://charts.jetstack.io
+  chart: cert-manager
+  version: "${CERT_MANAGER_VERSION}"
+  targetNamespace: cert-manager
+  createNamespace: true
+  valuesContent: |-
+    crds:
+      enabled: true
+    config:
+      apiVersion: controller.config.cert-manager.io/v1alpha1
+      kind: ControllerConfiguration
+      enableGatewayAPI: true
+    resources:
+      requests: { cpu: 10m, memory: 48Mi }
+    webhook:
+      resources:
+        requests: { cpu: 10m, memory: 24Mi }
+    cainjector:
+      resources:
+        requests: { cpu: 10m, memory: 48Mi }

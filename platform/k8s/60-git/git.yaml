@@ -1,0 +1,74 @@
+# Сервер git: gitolite + sshd (образ office/git). Вход только по ключам. Данные — на томе 2 ГБ.
+# Ключ хоста — из Secret git-hostkey (известен ролям заранее: known_hosts в Secret role-ssh),
+# публичный ключ администратора gitolite — из Secret gitolite-admin.
+apiVersion: v1
+kind: Service
+metadata:
+  name: git
+  namespace: office
+  labels: {app: git}
+spec:
+  selector: {app: git}
+  ports:
+    - {name: ssh, port: 22, targetPort: ssh}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: git
+  namespace: office
+  labels: {app: git}
+spec:
+  serviceName: git
+  replicas: 1
+  selector:
+    matchLabels: {app: git}
+  template:
+    metadata:
+      labels: {app: git}
+      annotations:
+        ai-native/image-src: "${GIT_IMAGE_SRC}"
+    spec:
+      containers:
+        - name: git
+          image: ${OFFICE_GIT_IMAGE}
+          imagePullPolicy: Always
+          ports:
+            - {name: ssh, containerPort: 22}
+          readinessProbe:
+            tcpSocket: {port: ssh}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: ssh}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, SYS_CHROOT, KILL]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/git}
+            - {name: hostkey, mountPath: /etc/ssh/hostkeys, readOnly: true}
+            - {name: admin, mountPath: /keys, readOnly: true}
+      volumes:
+        - name: hostkey
+          secret:
+            secretName: git-hostkey
+            defaultMode: 0400
+        - name: admin
+          secret:
+            secretName: gitolite-admin
+            items:
+              - {key: admin.pub, path: admin.pub}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

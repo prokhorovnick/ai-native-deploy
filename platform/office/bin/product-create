@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# product-create <продукт> — только ops: namespaces <продукт>-stage и <продукт>-prod (ambient-сетка Istio),
+# права ролей в них и репозиторий products/<продукт> (gitolite создаёт его при первом обращении ops).
+#   as-role ops product-create search
+set -euo pipefail
+# До инфраструктуры (офис в режиме local) этого сервиса ещё нет.
+if [ "$(cat /var/run/office/mode 2>/dev/null || echo local)" = local ]; then
+  echo "product-create: инфраструктуры ещё нет — офис работает сам по себе. Её готовит процесс «Подготовка среды» (PM → @meta)." >&2
+  exit 3
+fi
+
+die() { printf 'product-create: %s\n' "$*" >&2; exit 2; }
+
+product="${1:-}"
+[ $# -eq 1 ] && [ -n "$product" ] || die "использование: as-role ops product-create <продукт>"
+[ "${OFFICE_ROLE:-}" = "ops" ] || die "команда только для роли ops: as-role ops product-create ${product}"
+printf '%s' "$product" | grep -Eq '^[a-z][a-z0-9-]{1,30}[a-z0-9]$' \
+  || die "имя продукта: латиница в нижнем регистре, цифры и дефис, 3–32 символа (например search)"
+case "$product" in
+  kube|default|office|security|infra|observability|istio|local|openshift) die "имя «${product}» занято платформой" ;;
+esac
+command -v kubectl >/dev/null || die "нет kubectl в PATH"
+command -v git >/dev/null || die "нет git в PATH"
+
+GIT_HOST="${OFFICE_GIT_HOST:-git.office.svc.cluster.local}"
+
+ns_manifest() {
+  cat <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${product}-${1}
+  labels:
+    istio.io/dataplane-mode: ambient
+    ai-native/product: ${product}
+    ai-native/environment: ${1}
+EOF
+}
+
+# RoleBinding на ClusterRole для ServiceAccount роли: rb <env> <роль> <ClusterRole>
+rb() {
+  cat <<EOF
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: office-${2}-${3}
+  namespace: ${product}-${1}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ${3}}
+subjects:
+  - {kind: ServiceAccount, name: role-${2}, namespace: office}
+EOF
+}
+
+{
+  ns_manifest stage
+  echo '---'
+  ns_manifest prod
+  rb stage techlead edit
+  rb stage tester view
+} | kubectl apply -f - >/dev/null
+echo "namespaces: ${product}-stage (techlead — edit, tester — view), ${product}-prod (запись — ops)"
+
+# Первое обращение ops к products/<продукт> создаёт пустой репозиторий (правило C в gitolite).
+if git ls-remote "git@${GIT_HOST}:products/${product}" >/dev/null 2>&1; then
+  echo "репозиторий: git@${GIT_HOST}:products/${product} (main создаёт techlead первым пушем)"
+else
+  die "репозиторий products/${product} не создался: проверьте ключ ops и gitolite (ssh git@${GIT_HOST} info)"
+fi

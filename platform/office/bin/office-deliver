@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# office-deliver — развернуть main репозитория skills в среду агентов. Вызывает методолог после
+# слияния в main (и init-контейнер пода при первом запуске: --bootstrap).
+#   1. забрать main из git, 2. проверить (lint_skills.py), 3. скопировать агентов и общие правила
+#   в ~/.config/opencode — OpenCode подхватывает их без перезапуска.
+# Модель, которую заказчик назначил агенту в OpenChamber, сохраняется: OpenChamber пишет её в файл
+# агента, а доставка переносит строки model/variant из прежней версии файла в новую.
+set -euo pipefail
+
+CFG="${HOME}/.config/opencode"
+SRC="${CFG}/office-skills"
+GIT_URL="git@git.office.svc.cluster.local:skills"
+KEYS=/var/run/office/roles/ssh
+export GIT_SSH_COMMAND="ssh -i ${KEYS}/office -o IdentitiesOnly=yes -o UserKnownHostsFile=${KEYS}/known_hosts -o StrictHostKeyChecking=yes"
+LINT="${OFFICE_FILES:-/opt/office/files}/lint_skills.py"
+
+mkdir -p "$CFG/agents"
+if [ ! -d "${SRC}/.git" ]; then
+  git clone -q "$GIT_URL" "$SRC"
+fi
+git -C "$SRC" fetch -q origin main
+new="$(git -C "$SRC" rev-parse origin/main)"
+old="$(cat "${CFG}/office-skills.version" 2>/dev/null || true)"
+
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+git -C "$SRC" archive "$new" | tar -x -C "$stage"
+if ! python3 "$LINT" "$stage"; then
+  echo "доставка отменена: проверка skills не прошла, в среде остаётся ${old:-прежняя версия}" >&2
+  exit 1
+fi
+
+git -C "$SRC" reset -q --hard "$new"
+
+python3 - "$SRC" "$CFG" <<'PY'
+import os, re, shutil, sys
+src, cfg = sys.argv[1], sys.argv[2]
+agents_src, agents_dst = os.path.join(src, "agents"), os.path.join(cfg, "agents")
+managed_file = os.path.join(cfg, ".office-agents")
+previous = set(open(managed_file).read().split()) if os.path.exists(managed_file) else set()
+current = set()
+
+def keep_lines(path):
+    if not os.path.exists(path):
+        return []
+    m = re.match(r"^---\n(.*?)\n---\n", open(path, encoding="utf-8").read(), re.S)
+    return [l for l in (m.group(1).splitlines() if m else []) if re.match(r"^(model|variant):", l)]
+
+for name in sorted(os.listdir(agents_src)):
+    if not name.endswith(".md"):
+        continue
+    current.add(name)
+    text = open(os.path.join(agents_src, name), encoding="utf-8").read()
+    extra = keep_lines(os.path.join(agents_dst, name))
+    if extra:
+        text = re.sub(r"^---\n", "---\n" + "\n".join(extra) + "\n", text, count=1)
+    tmp = os.path.join(agents_dst, name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, os.path.join(agents_dst, name))
+
+for gone in previous - current:
+    p = os.path.join(agents_dst, gone)
+    if os.path.exists(p):
+        os.remove(p)
+
+with open(managed_file, "w") as f:
+    f.write("\n".join(sorted(current)) + "\n")
+shutil.copyfile(os.path.join(src, "rules", "common.md"), os.path.join(cfg, "AGENTS.md"))
+print(f"агентов доставлено: {len(current)}, снято: {len(previous - current)}")
+PY
+
+echo "$new" > "${CFG}/office-skills.version"
+echo "skills ${old:0:8} → ${new:0:8}: доставлено"

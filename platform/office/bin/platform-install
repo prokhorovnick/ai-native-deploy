@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# platform-install — инфраструктура на выделенном сервере, только для роли meta (as-role meta platform-install …).
+#   platform-install <сервер> [--domain <домен> | --lab] [--office-addr <ip>]   поставить или обновить (в фоне)
+#   platform-install status <сервер>                                            ход установки: шаги и итог
+# Сервер записан командой host add. На сервер уходят: снимок установки из образа офиса, публичный ключ meta,
+# публичный ключ туннеля офиса и (пока офис в режиме local) его репозитории — связками, с историей.
+# Пароли и ключи моделей на сервер не уходят: пароль входа заказчика в сервисы сервер создаёт сам.
+set -euo pipefail
+
+HOSTS=/var/run/office/hosts
+WG=/var/run/office/wg
+SRC="${OFFICE_SRC:-/opt/ai-native}"
+LOG=/var/log/ai-native-install.log
+RC=/var/log/ai-native-install.rc
+
+die() { printf 'platform-install: %s\n' "$*" >&2; exit 2; }
+[ "${OFFICE_ROLE:-}" = meta ] || die "команда только для роли meta: as-role meta platform-install …"
+[ $# -ge 1 ] || die "использование: platform-install <сервер> [--domain <домен> | --lab] [--office-addr <ip>] | status <сервер>"
+
+remote() { host -s "$SRV" "$@"; }
+# На сервере — от root: под root как есть, иначе через sudo.
+SUDO='$([ "$(id -u)" = 0 ] || echo sudo)'
+
+if [ "$1" = status ]; then
+  [ $# -ge 2 ] || die "использование: platform-install status <сервер>"
+  SRV="$2"
+  # Только последний запуск: журнал дописывается, прошлые попытки остаются выше строки «=== <время> установка».
+  remote "S=${SUDO}; \$S test -f ${LOG} || { echo 'установки ещё не было'; exit 0; }
+    last=\$(\$S awk '/^=== .* установка/ {n = NR} END {print n + 0}' ${LOG})
+    run() { \$S awk -v n=\"\$last\" 'NR >= n' ${LOG}; }
+    if \$S test -f ${RC}; then rc=\$(\$S cat ${RC}); [ \"\$rc\" = 0 ] && echo 'итог: готово' || echo \"итог: ошибка (код \$rc)\";
+    else echo 'итог: идёт'; fi
+    echo \"— запуск: \$(run | head -1)\"
+    echo '— шаги:'; run | grep -E '^== ' | tail -25
+    echo '— проблемы:'; run | grep -E '^  (✗|!) ' | tail -15
+    echo '— последние строки:'; run | tail -5"
+  exit 0
+fi
+
+SRV="$1"; shift
+[ -r "${HOSTS}/${SRV}" ] || die "нет сервера ${SRV}: as-role meta host add ${SRV} <адрес>"
+args=(--non-interactive)
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --domain) [[ "${2:-}" =~ ^[a-z0-9.-]+$ ]] || die "домен неверного вида"; args+=(--domain "$2"); DOMAIN="$2"; shift 2 ;;
+    --lab) args+=(--profile local); LAB=1; shift ;;
+    --office-addr) [[ "${2:-}" =~ ^[0-9.]+$ ]] || die "адрес офиса — IPv4"; args+=(--office-addr "$2"); shift 2 ;;
+    *) die "неизвестный флаг: $1" ;;
+  esac
+done
+
+# Ключ туннеля офиса: закрытая часть остаётся в офисе (/var/run/office/wg), на сервер — только открытая.
+install -d -m 700 "$WG"
+[ -s "${WG}/office.key" ] || ( umask 077; wg genkey > "${WG}/office.key" )
+wg pubkey < "${WG}/office.key" > "${WG}/office.pub"
+
+pay="$(mktemp -d)"
+trap 'rm -rf "$pay"' EXIT
+mkdir -p "${pay}/ai-native"
+tar -C "$SRC" --exclude=./tests/results -cf - . | tar -x -C "${pay}/ai-native"
+install -d "${pay}/ai-native/.office" "${pay}/ai-native/.seed-bundles"
+host key > "${pay}/ai-native/.office/meta.pub"
+cp "${WG}/office.pub" "${pay}/ai-native/.office/office-wg.pub"
+if [ "$(cat /var/run/office/mode 2>/dev/null || echo local)" = local ]; then
+  for g in "${HOME}"/git/*.git; do
+    [ -d "$g" ] || continue
+    r="$(basename "$g" .git)"
+    git --git-dir="$g" bundle create -q "${pay}/ai-native/.seed-bundles/${r}.bundle" --all
+    git --git-dir="$g" for-each-ref --format='%(objectname) %(refname)' > "${WG}/bundled-${r}.refs"
+  done
+  echo "репозитории офиса упакованы: $(ls "${pay}/ai-native/.seed-bundles" | tr '\n' ' ')"
+fi
+
+echo "передаю снимок установки на ${SRV}…"
+tar -C "$pay" -czf - ai-native | remote "cat > /tmp/ai-native-payload.tgz"
+remote "S=${SUDO}; set -e
+  \$S rm -rf /opt/ai-native.new && \$S mkdir -p /opt/ai-native.new
+  \$S tar -xzf /tmp/ai-native-payload.tgz -C /opt/ai-native.new --strip-components=1 && rm -f /tmp/ai-native-payload.tgz
+  \$S rm -rf /opt/ai-native && \$S mv /opt/ai-native.new /opt/ai-native
+  \$S chmod 700 /opt/ai-native/.seed-bundles
+  if \$S systemctl is-active --quiet ai-native-install 2>/dev/null; then echo 'установка уже идёт'; exit 3; fi
+  \$S rm -f ${RC}
+  \$S systemd-run --unit ai-native-install --collect --quiet \
+    -p StandardOutput=append:${LOG} -p StandardError=append:${LOG} \
+    bash -c 'echo \"=== \$(date -u +%FT%TZ) установка\"; /opt/ai-native/platform/install-server.sh \
+      --meta-pubkey-file /opt/ai-native/.office/meta.pub --office-wg-pubkey-file /opt/ai-native/.office/office-wg.pub \
+      ${args[*]}; echo \$? > ${RC}'"
+
+# Что поставлено — для office-connect и отчёта.
+read -r target _ < "${HOSTS}/${SRV}"
+{
+  printf 'INFRA_SERVER=%s\nINFRA_ADDR=%s\n' "$SRV" "${target#*@}"
+  printf 'INFRA_DOMAIN=%s\nINFRA_LAB=%s\n' "${DOMAIN:-}" "${LAB:-0}"
+} > /var/run/office/infra.env
+echo "установка запущена на ${SRV} в фоне (20–40 минут). Ход: as-role meta platform-install status ${SRV}"

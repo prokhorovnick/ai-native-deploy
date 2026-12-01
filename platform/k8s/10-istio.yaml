@@ -1,0 +1,98 @@
+# Istio ambient через встроенный helm-controller k3s: base → istiod → cni → ztunnel.
+# Ресурсы урезаны под один небольшой сервер; platform=k3s — нестандартные пути CNI у k3s.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: istio-base
+  namespace: kube-system
+spec:
+  repo: https://blob.istio.io/istio-release/charts
+  chart: base
+  version: "${ISTIO_VERSION}"
+  targetNamespace: istio-system
+  valuesContent: |-
+    defaultRevision: default
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: istiod
+  namespace: kube-system
+spec:
+  repo: https://blob.istio.io/istio-release/charts
+  chart: istiod
+  version: "${ISTIO_VERSION}"
+  targetNamespace: istio-system
+  valuesContent: |-
+    profile: ambient
+    autoscaleEnabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+    global:
+      variant: distroless
+      proxy:
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+    meshConfig:
+      accessLogFile: /dev/stdout
+      extensionProviders:
+        - name: authelia
+          envoyExtAuthzHttp:
+            service: authelia.security.svc.cluster.local
+            port: 80
+            pathPrefix: /api/authz/ext-authz/
+            includeRequestHeadersInCheck:
+              - accept
+              - cookie
+              - location
+              - authorization
+              - proxy-authorization
+            headersToUpstreamOnAllow:
+              - remote-*
+              - authelia-*
+            includeAdditionalHeadersInCheck:
+              X-Forwarded-Proto: "%REQ(:SCHEME)%"
+            headersToDownstreamOnDeny:
+              - set-cookie
+            headersToDownstreamOnAllow:
+              - set-cookie
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: istio-cni
+  namespace: kube-system
+spec:
+  repo: https://blob.istio.io/istio-release/charts
+  chart: cni
+  version: "${ISTIO_VERSION}"
+  targetNamespace: istio-system
+  valuesContent: |-
+    profile: ambient
+    variant: distroless
+    global:
+      platform: k3s
+    resources:
+      requests:
+        cpu: 10m
+        memory: 40Mi
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: ztunnel
+  namespace: kube-system
+spec:
+  repo: https://blob.istio.io/istio-release/charts
+  chart: ztunnel
+  version: "${ISTIO_VERSION}"
+  targetNamespace: istio-system
+  valuesContent: |-
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi

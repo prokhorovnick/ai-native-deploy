@@ -1,0 +1,15 @@
+# Локальный стенд и сервер без домена: OpenChamber на :80 входа (стенд: http://127.0.0.1:3000).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: openchamber
+  namespace: office
+spec:
+  parentRefs:
+    - name: public
+      namespace: istio-ingress
+      sectionName: http
+  rules:
+    - backendRefs:
+        - name: openchamber
+          port: 3000

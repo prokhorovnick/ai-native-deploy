@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# kafka <инструмент> <аргументы> — инструмент Kafka внутри брокера infra/kafka-0:
+#   as-role backend kafka topics --list
+# → /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+set -euo pipefail
+# До инфраструктуры (офис в режиме local) этого сервиса ещё нет.
+if [ "$(cat /var/run/office/mode 2>/dev/null || echo local)" = local ]; then
+  echo "kafka: инфраструктуры ещё нет — офис работает сам по себе. Её готовит процесс «Подготовка среды» (PM → @meta)." >&2
+  exit 3
+fi
+
+if [ $# -lt 1 ]; then
+  echo "использование: kafka <topics|console-producer|console-consumer|consumer-groups|…> <аргументы>" >&2
+  exit 2
+fi
+tool="$1"; shift
+case "$tool" in
+  *[!a-z0-9-]*) echo "kafka: недопустимое имя инструмента «${tool}»" >&2; exit 2 ;;
+esac
+
+exec kubectl -n infra exec -i kafka-0 -- "/opt/kafka/bin/kafka-${tool}.sh" --bootstrap-server localhost:9092 "$@"

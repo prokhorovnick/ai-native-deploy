@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# stack-deploy <продукт> — только ops: развернуть стек продукта из main репозитория stacks (<продукт>/pixi.toml и
+# <продукт>/pixi.lock) в ~/.local/stacks/<продукт>. Ставит строго по lock-файлу, кэш загрузок чистит.
+#   as-role ops stack-deploy demo
+#   as-role ops stack-deploy demo --remove      снять стек и освободить место
+set -euo pipefail
+
+die() { printf 'stack-deploy: %s\n' "$*" >&2; exit 2; }
+
+product="${1:-}"; mode="${2:-}"
+[ -n "$product" ] && [ $# -le 2 ] || die "использование: as-role ops stack-deploy <продукт> [--remove]"
+[ "${OFFICE_ROLE:-}" = "ops" ] || die "команда только для роли ops: as-role ops stack-deploy ${product}"
+printf '%s' "$product" | grep -Eq '^[a-z][a-z0-9-]{1,30}[a-z0-9]$' || die "имя продукта: латиница, цифры, дефис (например demo)"
+command -v pixi >/dev/null || die "нет pixi в PATH (tools.lock платформы)"
+
+GIT_HOST="${OFFICE_GIT_HOST:-git.office.svc.cluster.local}"
+root="${OFFICE_STACKS:-$HOME/.local/stacks}/${product}"
+export PIXI_HOME="${PIXI_HOME:-$HOME/.local/pixi}" PIXI_NO_TELEMETRY=1
+
+if [ "$mode" = "--remove" ]; then
+  rm -rf "$root"
+  echo "стек ${product} снят"
+  exit 0
+fi
+[ -z "$mode" ] || die "неизвестный флаг ${mode}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git clone -q --depth 1 "git@${GIT_HOST}:stacks" "$tmp/stacks" 2>"$tmp/clone.log" \
+  || die "не клонируется репозиторий stacks: $(tail -1 "$tmp/clone.log")"
+src="$tmp/stacks/${product}"
+[ -f "$src/pixi.toml" ] && [ -f "$src/pixi.lock" ] \
+  || die "в main stacks нет ${product}/pixi.toml и ${product}/pixi.lock — сначала закоммить стек (скилл dev-stack)"
+commit="$(git -C "$tmp/stacks" rev-parse --short=8 HEAD)"
+
+free_mb="$(df -Pm "$HOME" | awk 'NR==2 {print $4}')"
+[ "$free_mb" -ge 3072 ] || die "на томе свободно ${free_mb} МБ, для стека нужно от 3 ГБ — задача на место (finance, ops)"
+
+mkdir -p "$root"
+cp "$src/pixi.toml" "$src/pixi.lock" "$root/"
+pixi install --frozen --manifest-path "$root/pixi.toml" >"$tmp/install.log" 2>&1 \
+  || die "pixi install --frozen не прошёл (нет этой платформы в lock или пакеты недоступны): $(tail -3 "$tmp/install.log")"
+pixi clean cache --yes >/dev/null 2>&1 || true
+printf 'commit=%s\nlock=%s\nat=%s\n' "$commit" "$(sha256sum "$root/pixi.lock" | cut -c1-64)" \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/.deployed"
+echo "стек ${product} развёрнут из stacks@${commit}: $(du -sh "$root" | cut -f1)"

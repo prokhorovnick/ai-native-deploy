@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# task <аргументы Taskwarrior> — общий трекер задач команды.
+#   режим local (до инфраструктуры) — база офиса ~/.task;
+#   режим cluster — Taskwarrior инфраструктуры (под office/taskwarrior-0) через kubeconfig офиса.
+# flock — чтобы параллельные команды агентов не упирались в блокировку базы SQLite.
+# OFFICE_TASKDATA=<каталог> — отдельная база (песочница тестов агентов), рабочая не трогается.
+set -euo pipefail
+MODE="$(cat /var/run/office/mode 2>/dev/null || echo local)"
+
+if [ "$MODE" = local ]; then
+  export TASKRC="${OFFICE_FILES:-/opt/office/files}/taskrc"
+  data="${HOME}/.task"
+  if [ -n "${OFFICE_TASKDATA:-}" ]; then
+    case "$OFFICE_TASKDATA" in /tmp/sb/*|"${HOME}"/.task-sandbox/*) ;; *) echo "task: OFFICE_TASKDATA только в песочнице" >&2; exit 2 ;; esac
+    data="$OFFICE_TASKDATA"
+  fi
+  mkdir -p "$data"
+  exec flock -w 120 "${data}/.task.lock" taskwarrior rc.data.location="$data" "$@"
+fi
+
+export KUBECONFIG=/var/run/office/roles/kube/office
+if [ -n "${OFFICE_TASKDATA:-}" ]; then
+  case "$OFFICE_TASKDATA" in /data/sandbox/*) ;; *) echo "task: OFFICE_TASKDATA только внутри /data/sandbox/" >&2; exit 2 ;; esac
+  exec kubectl -n office exec -i taskwarrior-0 -c task -- sh -c \
+    'mkdir -p "$0" && exec flock -w 120 /data/.task.lock task rc.data.location="$0" "$@"' "$OFFICE_TASKDATA" "$@"
+fi
+exec kubectl -n office exec -i taskwarrior-0 -c task -- flock -w 120 /data/.task.lock task "$@"

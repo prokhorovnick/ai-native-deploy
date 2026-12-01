@@ -1,0 +1,233 @@
+# Authelia: вход для людей и агентов (cookie или Basic). Istio спрашивает её через extensionProvider authelia
+# (platform/k8s/10-istio.yaml): Service authelia:80 → 9091. Пользователи — файл из Secret authelia-users
+# (его собирает install.sh), сессии и уведомления — SQLite и файл на томе.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authelia-config
+  namespace: security
+data:
+  configuration.yml: |
+    theme: auto
+    log:
+      level: info
+      format: text
+    server:
+      address: 'tcp://0.0.0.0:9091/'
+      endpoints:
+        authz:
+          ext-authz:
+            implementation: ExtAuthz
+            authn_strategies:
+              - name: HeaderAuthorization
+                schemes:
+                  - Basic
+              - name: CookieSession
+    authentication_backend:
+      password_reset:
+        disable: true
+      password_change:
+        disable: true
+      file:
+        path: /users/users.yml
+        watch: true
+        password:
+          algorithm: argon2
+          argon2:
+            variant: argon2id
+            iterations: 3
+            memory: 32768
+            parallelism: 2
+            key_length: 32
+            salt_length: 16
+    access_control:
+      default_policy: deny
+      rules:
+        - domain: 'auth.${BASE_DOMAIN}'
+          policy: bypass
+        - domain:
+            - 'logs.${BASE_DOMAIN}'
+            - 'metrics.${BASE_DOMAIN}'
+            - 'vault.${BASE_DOMAIN}'
+          policy: one_factor
+          subject:
+            - 'group:admins'
+            - 'group:operations'
+        - domain_regex: '^[a-z0-9][a-z0-9-]*-stage\.${BASE_DOMAIN_RE}$'
+          policy: one_factor
+          subject:
+            - 'group:admins'
+            - 'group:development'
+            - 'group:qa'
+            - 'group:management'
+    session:
+      name: ai_native_session
+      same_site: lax
+      expiration: 12h
+      inactivity: 2h
+      remember_me: 1M
+      cookies:
+        - domain: '${BASE_DOMAIN}'
+          authelia_url: '${AUTHELIA_URL}'
+    storage:
+      local:
+        path: /data/db.sqlite3
+    notifier:
+      disable_startup_check: true
+      filesystem:
+        filename: /data/notification.txt
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: authelia-data
+  namespace: security
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: authelia
+  namespace: security
+spec:
+  selector:
+    app: authelia
+  ports:
+    - name: http
+      port: 80
+      targetPort: 9091
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authelia
+  namespace: security
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: authelia
+  template:
+    metadata:
+      labels:
+        app: authelia
+      annotations:
+        checksum/config: "${AUTHELIA_SUM}"
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 8000
+      containers:
+        - name: authelia
+          image: ${AUTHELIA_IMAGE}
+          command: ["authelia", "--config=/config/configuration.yml"]
+          env:
+            - name: AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE
+              value: /secrets/jwt
+            - name: AUTHELIA_SESSION_SECRET_FILE
+              value: /secrets/session
+            - name: AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE
+              value: /secrets/storage
+          ports:
+            - name: http
+              containerPort: 9091
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 9091
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 9091
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 20m
+              memory: 96Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            runAsUser: 8000
+            runAsGroup: 8000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: users
+              mountPath: /users
+              readOnly: true
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: authelia-config
+        - name: users
+          secret:
+            secretName: authelia-users
+        - name: secrets
+          secret:
+            secretName: authelia-secrets
+        - name: data
+          persistentVolumeClaim:
+            claimName: authelia-data
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: authelia
+  namespace: security
+spec:
+  parentRefs:
+    - name: public
+      namespace: istio-ingress
+      sectionName: https
+  hostnames: ["auth.${BASE_DOMAIN}"]
+  rules:
+    - backendRefs:
+        - name: authelia
+          port: 80
+---
+# Закрывает входом Authelia всё, что не её портал: логи, метрики, Vault UI и stage продуктов.
+# Заголовок Host на нестандартном порту содержит порт (локально :8443), поэтому хосты — в двух видах.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: authelia
+  namespace: istio-ingress
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public
+  action: CUSTOM
+  provider:
+    name: authelia
+  rules:
+    - to:
+        - operation:
+            hosts:
+              - "logs.${BASE_DOMAIN}"
+              - "logs.${BASE_DOMAIN}:${HTTPS_PORT}"
+              - "metrics.${BASE_DOMAIN}"
+              - "metrics.${BASE_DOMAIN}:${HTTPS_PORT}"
+              - "vault.${BASE_DOMAIN}"
+              - "vault.${BASE_DOMAIN}:${HTTPS_PORT}"
+              - "*-stage.${BASE_DOMAIN}"
+              - "*-stage.${BASE_DOMAIN}:${HTTPS_PORT}"

@@ -1,0 +1,51 @@
+# Namespaces платформы — только чтение для ролей агентов (ServiceAccount office/role-*), включая ops с cluster-admin:
+# платформу меняет install.sh. Разрешено: удалить под (рестарт); ops — учётки Authelia (секрет authelia-users и
+# одноразовый под authelia-hash*); политика шлюза продукта <продукт>-<stage|prod>-* в istio-ingress. exec обёрток kafka,
+# vault, task — операция CONNECT, политика её не касается. Кластерные объекты роли не меняют, кроме namespaces продуктов.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: office-platform-readonly
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [office, security, infra, observability, istio-system, istio-ingress, kube-system, kube-public, kube-node-lease, default]
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["*/*"]  # все ресурсы и подресурсы
+  matchConditions:
+    - name: role-identity
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:office:role-')"
+  variables:
+    # Пустые поля запроса в CEL могут отсутствовать — читаем через has().
+    - name: sub
+      expression: "has(request.subResource) ? request.subResource : ''"
+    - name: name
+      expression: "has(request.name) ? request.name : ''"
+    - name: ns
+      expression: "has(request.namespace) ? request.namespace : ''"
+  validations:
+    - expression: >-
+        request.resource.group in ['authorization.k8s.io', 'authentication.k8s.io'] ||
+        (request.operation == 'DELETE' && request.resource.resource == 'pods' && variables.sub == '') ||
+        (request.userInfo.username == 'system:serviceaccount:office:role-ops' && variables.ns == 'security' &&
+          ((request.resource.resource == 'secrets' && variables.name == 'authelia-users') ||
+           (request.resource.resource == 'pods' && variables.sub == '' && variables.name.startsWith('authelia-hash')))) ||
+        (variables.ns == 'istio-ingress' && request.resource.group == 'security.istio.io' &&
+          request.resource.resource == 'authorizationpolicies' && variables.name.matches('^[a-z0-9][a-z0-9-]*-(stage|prod)-[a-z0-9-]+$'))
+      messageExpression: >-
+        'namespace ' + (variables.ns == '' ? '(кластер)' : variables.ns) + ' — платформа: роли меняют её только через install.sh (скилл platform-change, @meta); разрешено: удалить под (рестарт), политика шлюза <продукт>-<stage|prod>-*; ресурсы продукта — с -n <продукт>-stage|prod'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: office-platform-readonly
+spec:
+  policyName: office-platform-readonly
+  validationActions: [Deny]

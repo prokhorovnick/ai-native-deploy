@@ -1,0 +1,79 @@
+# Статическая часть прав ролей. Привязки ролей (ServiceAccount role-<id>) создаёт roles.sh по списку из as-role.
+# Чтение кластера: meta-данные, журналы и метрики. Секреты не читаются.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: office-observer
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, pods, pods/log, services, endpoints, events, persistentvolumeclaims, persistentvolumes, configmaps, resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [apps, batch, networking.k8s.io, autoscaling, policy, discovery.k8s.io, storage.k8s.io, gateway.networking.k8s.io]
+    resources: ["*"]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods, nodes]
+    verbs: [get, list]
+---
+# Kafka: exec только в брокер kafka-0.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kafka-exec
+  namespace: infra
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [kafka-0]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [kafka-0]
+    verbs: [get, create]
+---
+# Vault: exec только в vault-0.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vault-exec
+  namespace: security
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [vault-0]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [vault-0]
+    verbs: [get, create]
+---
+# Под OpenChamber: ServiceAccount openchamber ходит только в taskwarrior-0 (обёртка task).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openchamber
+  namespace: office
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taskwarrior-exec
+  namespace: office
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [taskwarrior-0]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [taskwarrior-0]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openchamber-taskwarrior-exec
+  namespace: office
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: taskwarrior-exec}
+subjects:
+  - {kind: ServiceAccount, name: openchamber, namespace: office}

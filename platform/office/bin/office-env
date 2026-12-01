@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# office-env — где работает офис (без секретов): режим, сервер инфраструктуры, состояние туннеля.
+#   local   — инфраструктуры ещё нет: git и задачи в самом офисе; нужен процесс «Подготовка среды» (S0–S4)
+#   cluster — офис подключён к инфраструктуре: git, задачи, Vault, Kafka, логи, кластер — там
+set -euo pipefail
+mode="$(cat /var/run/office/mode 2>/dev/null || echo local)"
+echo "режим: ${mode}"
+if [ -r /var/run/office/infra.env ]; then
+  # shellcheck source=/dev/null
+  . /var/run/office/infra.env
+  echo "инфраструктура: ${INFRA_SERVER:-?} (${INFRA_ADDR:-?})${INFRA_DOMAIN:+, домен ${INFRA_DOMAIN}}$([ "${INFRA_LAB:-0}" = 1 ] && echo ', стенд')"
+fi
+[ -r /var/run/office/net/status ] && echo "сеть: $(cut -d' ' -f2- /var/run/office/net/status)"
+for f in /var/run/office/hosts/*; do [ -e "$f" ] && echo "сервер $(basename "$f"): $(cut -d' ' -f1 "$f")"; done
+[ "$mode" = local ] && echo "дальше: процесс «Подготовка среды» — knowledge/general/processes.md, раздел 7"
+exit 0

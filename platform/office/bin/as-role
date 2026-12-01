@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# as-role <роль> <команда…> — выполнить команду от имени роли: ключ git, автор коммитов,
+# kubeconfig и токен Vault этой роли. Пример: as-role backend git push origin feature/x-1a2b3c4d
+set -euo pipefail
+
+ROLES_DIR="${OFFICE_ROLES_DIR:-/var/run/office/roles}"
+
+# Таблица ролей (источник правды и для install.sh): ID|название
+# >>> roles
+ROLE_TABLE='pm|Проектный менеджер
+business-analyst|Бизнес-аналитик
+data-analyst|Дата-аналитик
+system-analyst|Системный аналитик
+architect|Архитектор
+techlead|Техлид
+frontend|Фронтенд-разработчик
+backend|Бэкенд-разработчик
+data-engineer|Data-инженер
+ml-engineer|ML-разработчик
+tester|Тестировщик
+ops|Ops
+monitoring|Специалист мониторинга
+security|Кибербез
+methodologist|Методолог
+finance|Финансист-экономист
+meta|Meta'
+# <<< roles
+
+die() { printf 'as-role: %s\n' "$*" >&2; exit 2; }
+
+role_ids() { printf '%s\n' "$ROLE_TABLE" | cut -d'|' -f1 | paste -sd' ' -; }
+
+[ $# -ge 2 ] || die "использование: as-role <роль> <команда …>; роли: $(role_ids)"
+role="$1"; shift
+
+name="$(printf '%s\n' "$ROLE_TABLE" | awk -F'|' -v r="$role" '$1 == r { print $2; exit }')"
+[ -n "$name" ] || die "неизвестная роль «${role}»; роли: $(role_ids)"
+
+key="${ROLES_DIR}/ssh/${role}"
+known="${ROLES_DIR}/ssh/known_hosts"
+# До инфраструктуры (режим local) git офиса — локальный, ключи ролей не нужны: роль — это автор коммитов.
+if [ "$(cat /var/run/office/mode 2>/dev/null || echo local)" != local ]; then
+  [ -r "$key" ] || die "нет ключа роли ${role}: ${key}"
+  export GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${known}"
+fi
+export GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="${role}@office.local"
+export GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="${role}@office.local"
+export OFFICE_ROLE="$role"
+
+if [ -r "${ROLES_DIR}/kube/${role}" ]; then
+  export KUBECONFIG="${ROLES_DIR}/kube/${role}"
+fi
+if [ -r "${ROLES_DIR}/vault/${role}" ]; then
+  export VAULT_TOKEN_FILE="${ROLES_DIR}/vault/${role}"
+fi
+
+exec "$@"

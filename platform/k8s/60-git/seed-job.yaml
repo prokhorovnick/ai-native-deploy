@@ -1,0 +1,47 @@
+# Правила gitolite и начальное наполнение репозиториев (скрипт — platform/office/gitolite/seed.sh).
+# Каталог установки монтируется только на чтение; ключ admin и ключи ролей — из Secret gitolite-admin.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: git-seed
+  namespace: office
+  labels: {app: git-seed}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {app: git-seed}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: seed
+          image: ${OFFICE_GIT_IMAGE}
+          imagePullPolicy: Always
+          command: ["/bin/bash", "/conf/seed.sh"]
+          securityContext:
+            runAsUser: 0
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: keys, mountPath: /keys, readOnly: true}
+            - {name: known, mountPath: /known, readOnly: true}
+            - {name: conf, mountPath: /conf, readOnly: true}
+            - {name: src, mountPath: /src, readOnly: true}
+      volumes:
+        - name: keys
+          secret:
+            secretName: gitolite-admin
+            defaultMode: 0444
+        - name: known
+          secret:
+            secretName: role-ssh
+            items:
+              - {key: known_hosts, path: known_hosts}
+        - name: conf
+          configMap: {name: gitolite-setup}
+        - name: src
+          hostPath:
+            path: "${REPO_DIR}"
+            type: Directory

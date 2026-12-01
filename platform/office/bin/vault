@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# vault <аргументы> — CLI Vault в контейнере vault пода security/vault-0. Запускать через as-role:
+#   as-role pm vault kv put secret/incoming/github-token value=@/tmp/value
+# Токен роли (VAULT_TOKEN_FILE) уходит в под через stdin, а не в аргументы. Аргументы вида @/путь или
+# ключ=@/путь, указывающие на локальный файл, переносятся в под временным файлом (удаляется после команды).
+set -euo pipefail
+# До инфраструктуры (офис в режиме local) этого сервиса ещё нет.
+if [ "$(cat /var/run/office/mode 2>/dev/null || echo local)" = local ]; then
+  echo "vault: инфраструктуры ещё нет — офис работает сам по себе. Её готовит процесс «Подготовка среды» (PM → @meta)." >&2
+  exit 3
+fi
+
+die() { printf 'vault: %s\n' "$*" >&2; exit 2; }
+
+[ -n "${OFFICE_ROLE:-}" ] || die "запускайте через as-role: as-role <роль> vault …"
+[ -n "${VAULT_TOKEN_FILE:-}" ] || die "у роли ${OFFICE_ROLE} нет токена Vault (VAULT_TOKEN_FILE не задан)"
+[ -r "$VAULT_TOKEN_FILE" ] || die "токен роли ${OFFICE_ROLE} не читается: ${VAULT_TOKEN_FILE}"
+[ $# -ge 1 ] || die "использование: as-role <роль> vault <команда Vault>"
+command -v kubectl >/dev/null || die "нет kubectl в PATH"
+
+files=(); args=()
+for a in "$@"; do
+  f=""
+  case "$a" in
+    *=@/*) f="${a#*=@}"; prefix="${a%%=@*}=@" ;;
+    @/*)   f="${a#@}";   prefix="@" ;;
+  esac
+  if [ -n "$f" ] && [ -f "$f" ]; then
+    files+=("$f")
+    args+=("${prefix}__OFFICE_FILE_${#files[@]}__")
+  else
+    args+=("$a")
+  fi
+done
+
+# Скрипт в поде: токен и файлы читаются из stdin до первой команды, остаток stdin достаётся vault.
+read -r -d '' remote <<'EOF' || true
+umask 077
+IFS= read -r VAULT_TOKEN || exit 2
+export VAULT_TOKEN
+[ -n "${VAULT_ADDR:-}" ] || VAULT_ADDR=http://127.0.0.1:8200
+export VAULT_ADDR
+IFS= read -r n || exit 2
+tmp=""
+if [ "$n" -gt 0 ]; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  i=1
+  while [ "$i" -le "$n" ]; do
+    IFS= read -r b
+    printf '%s' "$b" | base64 -d > "$tmp/$i"
+    i=$((i + 1))
+  done
+fi
+c=$#
+while [ "$c" -gt 0 ]; do
+  a="$1"; shift
+  case "$a" in
+    *__OFFICE_FILE_[0-9]*__)
+      idx="${a##*__OFFICE_FILE_}"; idx="${idx%__}"
+      a="${a%__OFFICE_FILE_*}${tmp}/${idx}" ;;
+  esac
+  set -- "$@" "$a"
+  c=$((c - 1))
+done
+vault "$@"
+EOF
+
+feed() {
+  printf '%s\n' "$(tr -d '\r\n' < "$VAULT_TOKEN_FILE")"
+  printf '%s\n' "${#files[@]}"
+  local f
+  for f in "${files[@]+"${files[@]}"}"; do
+    base64 < "$f" | tr -d '\n'; printf '\n'
+  done
+  cat
+}
+
+exec kubectl -n security exec -i vault-0 -c vault -- sh -c "$remote" sh "${args[@]}" < <(feed)

@@ -1,0 +1,31 @@
+# Taskwarrior для всей команды (одна база на томе). Правила полей — docs/politics/general/conventions.md.
+data.location=/data/task
+hooks=off
+color=off
+nag=
+
+# Ничего не спрашивать: команды идут из неинтерактивных сессий агентов.
+confirmation=off
+bulk=0
+recurrence.confirmation=no
+dependency.confirmation=no
+news.version=3.5.0
+
+# Вывод: `task add` печатает UUID созданной задачи; export — JSON-массив.
+verbose=new-uuid,affected,label,header,footnote,special
+json.array=on
+defaultwidth=200
+
+# UDA договора
+uda.role.type=string
+uda.role.label=Role
+uda.feature.type=string
+uda.feature.label=Feature
+uda.gate.type=string
+uda.gate.label=Gate
+uda.rework.type=numeric
+uda.rework.label=Rework
+uda.rework.default=0
+uda.sev.type=string
+uda.sev.label=Sev
+uda.sev.values=SEV1,SEV2,SEV3,SEV4

@@ -1,0 +1,284 @@
+# VictoriaLogs (логи подов) и VictoriaMetrics (метрики узла и подов), хранение 14 дней.
+# vmui — за Authelia: logs.<домен>, metrics.<домен> (HTTPRoute и AuthorizationPolicy — шаг security).
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs
+  namespace: observability
+spec:
+  selector:
+    app: victoria-logs
+  ports:
+    - name: http
+      port: 9428
+      targetPort: 9428
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victoria-logs
+  namespace: observability
+spec:
+  serviceName: victoria-logs
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victoria-logs
+  template:
+    metadata:
+      labels:
+        app: victoria-logs
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9428"
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: victoria-logs
+          image: ${VICTORIA_LOGS_IMAGE}
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod=14d
+            - -httpListenAddr=:9428
+          ports:
+            - name: http
+              containerPort: 9428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9428
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9428
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 384Mi
+          volumeMounts:
+            - name: data
+              mountPath: /storage
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: victoria-metrics
+  namespace: observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: victoria-metrics
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/metrics", "nodes/proxy", "services", "endpoints", "pods"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: victoria-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: victoria-metrics
+subjects:
+  - kind: ServiceAccount
+    name: victoria-metrics
+    namespace: observability
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: victoria-metrics-scrape
+  namespace: observability
+data:
+  scrape.yml: |
+    global:
+      scrape_interval: 30s
+    scrape_configs:
+      - job_name: kubelet
+        scheme: https
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - target_label: node
+            source_labels: [__meta_kubernetes_node_name]
+      - job_name: cadvisor
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        tls_config:
+          insecure_skip_verify: true
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - target_label: node
+            source_labels: [__meta_kubernetes_node_name]
+      - job_name: pods
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - action: keep
+            source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            regex: "true"
+          - action: keep
+            source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+          # Под с несколькими портами даёт цель на каждый порт, после подмены порта аннотацией они совпадают
+          # («duplicate scrape target»): оставляем цель объявленного порта метрик; поды без портов — как есть.
+          - action: keep_if_equal
+            if: '{__meta_kubernetes_pod_container_port_number=~".+", __meta_kubernetes_pod_annotation_prometheus_io_port=~".+"}'
+            source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_port, __meta_kubernetes_pod_container_port_number]
+          - action: replace
+            source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            regex: (.+)
+            target_label: __metrics_path__
+          - action: replace
+            source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - target_label: namespace
+            source_labels: [__meta_kubernetes_namespace]
+          - target_label: pod
+            source_labels: [__meta_kubernetes_pod_name]
+          - target_label: container
+            source_labels: [__meta_kubernetes_pod_container_name]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-metrics
+  namespace: observability
+spec:
+  selector:
+    app: victoria-metrics
+  ports:
+    - name: http
+      port: 8428
+      targetPort: 8428
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victoria-metrics
+  namespace: observability
+spec:
+  serviceName: victoria-metrics
+  replicas: 1
+  selector:
+    matchLabels:
+      app: victoria-metrics
+  template:
+    metadata:
+      labels:
+        app: victoria-metrics
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8428"
+        checksum/config: "${VM_SUM}"
+    spec:
+      enableServiceLinks: false
+      serviceAccountName: victoria-metrics
+      containers:
+        - name: victoria-metrics
+          image: ${VICTORIA_METRICS_IMAGE}
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod=14d
+            - -httpListenAddr=:8428
+            - -promscrape.config=/config/scrape.yml
+            - -promscrape.config.strictParse=false
+          ports:
+            - name: http
+              containerPort: 8428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8428
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8428
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /storage
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: victoria-metrics-scrape
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: logs
+  namespace: observability
+spec:
+  parentRefs:
+    - name: public
+      namespace: istio-ingress
+      sectionName: https
+  hostnames: ["logs.${BASE_DOMAIN}"]
+  rules:
+    - backendRefs:
+        - name: victoria-logs
+          port: 9428
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: metrics
+  namespace: observability
+spec:
+  parentRefs:
+    - name: public
+      namespace: istio-ingress
+      sectionName: https
+  hostnames: ["metrics.${BASE_DOMAIN}"]
+  rules:
+    - backendRefs:
+        - name: victoria-metrics
+          port: 8428

@@ -1,0 +1,46 @@
+# Сборка одного образа BuildKit-ом кластера. Шаблон для images.sh: контекст — ConfigMap ${BUILD_CTX}.
+# В скрипте только $VAR без фигурных скобок: подстановка install.sh их не трогает.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${BUILD_JOB}
+  namespace: infra
+  labels: {app: image-build}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 1500
+  template:
+    metadata:
+      labels: {app: image-build}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: build
+          image: ${BUILDKIT_IMAGE}
+          command: ["sh", "-ec"]
+          args:
+            - |
+              mkdir /tmp/ctx
+              for f in /src/*; do cp -L "$f" /tmp/ctx/; done
+              B="buildctl --addr tcp://buildkitd.infra.svc.cluster.local:1234"
+              $B build --frontend dockerfile.v0 \
+                --local context=/tmp/ctx --local dockerfile=/tmp/ctx \
+                --opt "build-arg:BASE_IMAGE=$BASE_IMAGE" \
+                --output "type=image,\"name=$NAMES\",push=true,registry.insecure=true"
+              $B prune --all >/dev/null
+              echo "кэш BuildKit после чистки:"; $B du | tail -1
+          env:
+            - {name: BASE_IMAGE, value: "${BUILD_BASE}"}
+            - {name: NAMES, value: "${BUILD_NAMES}"}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: ctx, mountPath: /src, readOnly: true}
+      volumes:
+        - name: ctx
+          configMap: {name: "${BUILD_CTX}"}

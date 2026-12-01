@@ -1,0 +1,61 @@
+# contracts/asyncapi.yaml — каркас (AsyncAPI 3.0). Правила — knowledge/architecture/domain-events.md.
+asyncapi: 3.0.0
+info:
+  title: search_query events
+  version: 1.1.0
+  description: События агрегата search_query (продукт search). Конверт id, source, type, version, created_at, data.
+servers:
+  kafka:
+    host: kafka.infra.svc.cluster.local:9092
+    protocol: kafka
+channels:
+  searchQueryEvents:
+    address: search_query.events
+    description: Один топик на агрегат; ключ сообщения — search_id.
+    messages:
+      SearchQueried:
+        $ref: "#/components/messages/SearchQueried"
+operations:
+  publishSearchQueried:
+    action: send
+    channel:
+      $ref: "#/channels/searchQueryEvents"
+    messages:
+      - $ref: "#/channels/searchQueryEvents/messages/SearchQueried"
+    summary: search-api публикует через outbox, at-least-once
+  consumeSearchQueried:
+    action: receive
+    channel:
+      $ref: "#/channels/searchQueryEvents"
+    messages:
+      - $ref: "#/channels/searchQueryEvents/messages/SearchQueried"
+    summary: recommendations-consumer; идемпотентность по id, commit после сохранения
+components:
+  messages:
+    SearchQueried:
+      name: SearchQueried
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: search_id
+      payload:
+        $ref: "#/components/schemas/SearchQueriedV1"
+  schemas:
+    SearchQueriedV1:
+      type: object
+      required: [id, source, type, version, created_at, data]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string, const: search }
+        type: { type: string, const: SearchQueried }
+        version: { type: string, pattern: "^1\\.[0-9]+$", description: "минор растёт при расширении полей" }
+        created_at: { type: string, format: date-time }
+        data:
+          type: object
+          required: [search_id, query]
+          properties:
+            search_id: { type: string, format: uuid }
+            query: { type: string }
+            genre: { type: string, description: "добавлено в 1.1, необязательное" }

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# stack <продукт> <команда…> — команда в окружении стека продукта, в текущем каталоге:
+#   stack demo cargo test --locked        из своей рабочей копии (worktree)
+#   stack demo --check                    стек развёрнут, совпадает с main и что в нём
+# Стек — <продукт>/pixi.toml и pixi.lock в main репозитория stacks; разворачивает Ops (as-role ops stack-deploy <продукт>).
+# Нет стека или нужного инструмента — тулчейн сам не ставь: блокер PM, задача Ops.
+set -euo pipefail
+
+die() { printf 'stack: %s\n' "$*" >&2; exit 2; }
+
+[ $# -ge 2 ] || die "использование: stack <продукт> <команда …> | stack <продукт> --check"
+product="$1"; shift
+printf '%s' "$product" | grep -Eq '^[a-z][a-z0-9-]{1,30}[a-z0-9]$' || die "имя продукта: латиница, цифры, дефис (например demo)"
+
+root="${OFFICE_STACKS:-$HOME/.local/stacks}/${product}"
+stamp="${root}/.deployed"
+export PIXI_HOME="${PIXI_HOME:-$HOME/.local/pixi}" PIXI_NO_TELEMETRY=1
+export CARGO_HOME="${CARGO_HOME:-$HOME/.local/cargo}"
+
+if [ ! -f "$stamp" ] || [ ! -f "${root}/pixi.lock" ]; then
+  die "стек продукта ${product} не развёрнут. Тулчейн сам не ставь: блокер PM — задача Ops «стек продукта ${product}» (скилл dev-stack)"
+fi
+want="$(sed -n 's/^lock=//p' "$stamp")"
+have="$(sha256sum "${root}/pixi.lock" | cut -c1-64)"
+[ "$want" = "$have" ] || die "стек ${product} изменён после развёртывания — нужна задача Ops (as-role ops stack-deploy ${product})"
+
+if [ "$1" = "--check" ]; then
+  printf 'стек %s: развёрнут %s, stacks@%s, lock %s\n' "$product" \
+    "$(sed -n 's/^at=//p' "$stamp")" "$(sed -n 's/^commit=//p' "$stamp")" "${have:0:8}"
+  exec pixi list --frozen --explicit --manifest-path "${root}/pixi.toml"
+fi
+
+case "$1" in
+  pixi|*/pixi) die "pixi — инструмент Ops: стек меняет Ops (скилл dev-stack)" ;;
+  sh|bash|dash|zsh|*/sh|*/bash|eval) die "оболочку через stack не запускай — вызывай команду напрямую: stack ${product} <команда>" ;;
+esac
+
+eval "$(pixi shell-hook --frozen --manifest-path "${root}/pixi.toml")"
+exec "$@"

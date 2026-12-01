@@ -1,0 +1,57 @@
+# Taskwarrior: контейнер-CLI (`kubectl exec taskwarrior-0 -c task -- task …`), база на томе. Service не нужен.
+# taskrc лежит в ConfigMap taskwarrior-config (создаёт taskwarrior.sh из файла taskrc рядом).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: taskwarrior
+  namespace: office
+  labels: {app: taskwarrior}
+spec:
+  serviceName: taskwarrior
+  replicas: 1
+  selector:
+    matchLabels: {app: taskwarrior}
+  template:
+    metadata:
+      labels: {app: taskwarrior}
+      annotations:
+        ai-native/image-src: "${TASKWARRIOR_IMAGE_SRC}"
+        ai-native/taskrc: "${TASKRC_SUM}"
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: task
+          image: ${OFFICE_TASKWARRIOR_IMAGE}
+          imagePullPolicy: Always
+          env:
+            - {name: TASKRC, value: /etc/taskwarrior/taskrc}
+            - {name: TASKDATA, value: /data/task}
+            - {name: HOME, value: /data}
+            - {name: LANG, value: C.UTF-8}
+            - {name: LC_ALL, value: C.UTF-8}
+          readinessProbe:
+            exec: {command: [test, -d, /data/task]}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: config, mountPath: /etc/taskwarrior, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: taskwarrior-config}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

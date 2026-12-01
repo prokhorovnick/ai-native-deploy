@@ -1,0 +1,62 @@
+# contracts/openapi.yaml — каркас (OpenAPI 3.0). Подставь операции фичи; схемы — только здесь, в spec.md ссылка.
+openapi: 3.0.3
+info:
+  title: search-api
+  version: 1.1.0
+  description: Поиск треков. Изменение фичи 2026-01-02-genre-filter — параметр genre.
+servers:
+  - url: https://search-stage.localtest.me:8443
+paths:
+  /search:
+    get:
+      operationId: searchTracks
+      summary: Поиск треков с необязательным фильтром по жанру
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: genre
+          in: query
+          required: false
+          description: Жанр из каталога; пустая строка недопустима
+          schema: { type: string, minLength: 1, maxLength: 50 }
+      responses:
+        "200":
+          description: Выдача
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResult" }
+        "400":
+          description: Неверный параметр (пустой или неизвестный жанр)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: Каталог недоступен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  schemas:
+    SearchResult:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Track" }
+        total: { type: integer, minimum: 0 }
+    Track:
+      type: object
+      required: [id, title, genre]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        genre: { type: string }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: invalid_genre }
+        message: { type: string }
