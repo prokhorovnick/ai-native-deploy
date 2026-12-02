@@ -114,6 +114,8 @@ if [ -n "$PASSWORD_FILE" ]; then
 elif [ -s "${STATE}/office.env" ] && grep -q '^OPENCHAMBER_UI_PASSWORD=' "${STATE}/office.env"; then
   pass="$(sed -n 's/^OPENCHAMBER_UI_PASSWORD=//p' "${STATE}/office.env" | head -n1)"
   ok "пароль оставлен прежним"
+  # Пароль, который заказчик уже выбрал, не отвергаем: только предупреждаем.
+  [ "${#pass}" -ge 12 ] || { warn "прежний пароль короче 12 символов — смените: --password-file"; kept_short=1; }
 elif [ "$INTERACTIVE" -eq 1 ]; then
   while :; do
     read -rsp "  Придумайте пароль OpenChamber (от 12 символов): " pass; echo
@@ -124,7 +126,7 @@ elif [ "$INTERACTIVE" -eq 1 ]; then
 else
   die "нет пароля: передайте --password-file"
 fi
-[ "${#pass}" -ge 12 ] || die "пароль короче 12 символов"
+[ "${#pass}" -ge 12 ] || [ "${kept_short:-0}" = 1 ] || die "пароль короче 12 символов"
 ( umask 077
   printf 'OPENCHAMBER_UI_PASSWORD=%s\n' "$pass" > "${STATE}/office.env"
   if [ -n "$LLM_ENV" ]; then
