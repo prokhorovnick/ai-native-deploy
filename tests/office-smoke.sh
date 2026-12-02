@@ -63,8 +63,13 @@ oc sh -c 'test -s "$HOME/.config/opencode/office-skills.version" && test -s "$HO
 oc task rc.verbose=nothing count >/dev/null 2>&1 && pass "задачи (task) отвечают" || fail "task не отвечает"
 
 if [ "$mode" = cluster ]; then
-  oc sh -c 'ls "$HOME/.agents/loops/monitoring-check.md" "$HOME/.agents/loops/finance-audit.md"' >/dev/null 2>&1 \
-    && pass "расписания мониторинга и финансиста на месте" || fail "нет расписаний в ~/.agents/loops"
+  if oc sh -c 'ls "$HOME/.agents/loops/monitoring-check.md" "$HOME/.agents/loops/finance-audit.md"' >/dev/null 2>&1; then
+    pass "расписания мониторинга и финансиста на месте"
+  elif oc sh -c 'test -z "${LLM_DEFAULT_MODEL:-}" && ! grep -q "\"model\"" "$HOME/.config/opencode/opencode.jsonc"' 2>/dev/null; then
+    pass "расписаний нет: модель выбрана только в OpenChamber — расписания включаются там (render_config их не создаёт)"
+  else
+    fail "нет расписаний в ~/.agents/loops"
+  fi
   oc as-role ops kubectl get nodes >/dev/null 2>&1 && pass "кластер инфраструктуры отвечает через туннель" || fail "кластер через туннель не отвечает"
   oc as-role ops git ls-remote git@git.office.svc.cluster.local:skills HEAD >/dev/null 2>&1 \
     && pass "git инфраструктуры: ключ роли ops пускает" || fail "git инфраструктуры не отвечает"
