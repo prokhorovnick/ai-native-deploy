@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# office-connect <сервер> — подключить офис к инфраструктуре на сервере (после platform-install), роль meta.
+# office-connect <сервер> — подключить офис к инфраструктуре на сервере (после platform-install), роль ops.
 #   1. ключи ролей (git, kubeconfig, Vault, Authelia) — из кластера в /var/run/office/roles;
 #   2. туннель WireGuard и DNS кластера (применяет корневая часть контейнера офиса, net.sh);
 #   3. задачи офиса — в Taskwarrior инфраструктуры; репозитории уже там (связки при установке) — сверка;
@@ -11,18 +11,18 @@ RUN=/var/run/office
 WG="${RUN}/wg"
 die() { printf 'office-connect: %s\n' "$*" >&2; exit 2; }
 say() { printf '%s\n' "$*"; }
-[ "${OFFICE_ROLE:-}" = meta ] || die "команда только для роли meta: as-role meta office-connect <сервер>"
+case "${OFFICE_ROLE:-}" in ops|meta) ;; *) die "команда для роли ops: as-role ops office-connect …" ;; esac
 [ $# -eq 1 ] || die "использование: office-connect <сервер>"
 SRV="$1"
-[ -r "${RUN}/hosts/${SRV}" ] || die "нет сервера ${SRV}: as-role meta host add ${SRV} <адрес>"
-[ -s "${WG}/office.key" ] || die "нет ключа туннеля офиса: сначала as-role meta platform-install ${SRV}"
+[ -r "${RUN}/hosts/${SRV}" ] || die "нет сервера ${SRV}: as-role ops host add ${SRV} <адрес>"
+[ -s "${WG}/office.key" ] || die "нет ключа туннеля офиса: сначала as-role ops platform-install ${SRV}"
 read -r target _ < "${RUN}/hosts/${SRV}"
 ADDR="${target#*@}"
 SUDO='$([ "$(id -u)" = 0 ] || echo sudo)'
 remote() { host -s "$SRV" "$@"; }
 
 rc="$(remote "S=${SUDO}; \$S cat /var/log/ai-native-install.rc 2>/dev/null || echo нет")"
-[ "$rc" = 0 ] || die "установка на ${SRV} не завершена успешно (итог: ${rc}): as-role meta platform-install status ${SRV}"
+[ "$rc" = 0 ] || die "установка на ${SRV} не завершена успешно (итог: ${rc}): as-role ops platform-install status ${SRV}"
 
 # 1. Ключи ролей из кластера
 say "1. ключи ролей"
@@ -94,7 +94,7 @@ for g in "${HOME}"/git/*.git; do
 done
 unset GIT_SSH_COMMAND
 if [ "${#behind[@]}" -gt 0 ]; then
-  die "репозитории не совпадают: ${behind[*]}. Повторите as-role meta platform-install ${SRV} до подключения, ничего не меняя в офисе между шагами"
+  die "репозитории не совпадают: ${behind[*]}. Повторите as-role ops platform-install ${SRV} до подключения, ничего не меняя в офисе между шагами"
 fi
 say "   репозитории: в инфраструктуре все коммиты офиса"
 mode="$(cat "${RUN}/mode" 2>/dev/null || echo local)"

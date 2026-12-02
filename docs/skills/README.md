@@ -105,7 +105,7 @@ permissions:
 7. Права на `kubectl`, `vault`, `kafka`, `buildctl`, `host`, `office-deliver`, `product-create` — по `conventions.md`:
    - `kubectl`: stage — `techlead`; prod и всё — `ops`; чтение — `monitoring`, `finance`, `security`;
    - `vault`: пути и читатели — таблица в `conventions.md`; `read` на ключи и `.env` — запрещён всем;
-   - `host` — только `meta`; `office-deliver` — только `methodologist`; `product-create`, `stack-deploy`, `pixi` — только `ops`;
+   - `host -s`, `platform-install`, `office-connect` — `ops` (серверы среды); `host` без `-s` — только `meta` (сервер офиса); `office-deliver` — только `methodologist`; `product-create`, `stack-deploy`, `pixi` — только `ops`;
    - `dg check|fmt|op|export|vocabulary` — `architect` и `ops` (запись в `arch`); остальным `dg` не нужен (читают `arch` как файлы).
 8. `webfetch`/`websearch` — только ролям, которым нужно исследование (`business-analyst`, `data-analyst`, `architect`,
    `system-analyst`, `security`, `finance`, `methodologist`); у них нет shell на `vault`, `kubectl apply` и записи вне своих путей
@@ -128,12 +128,12 @@ permissions:
 | `data-engineer` | all | `products/*/etl/**` | нет | как выше; `kafka`; читает Vault `secret/data/<продукт>/*` |
 | `ml-engineer` | all | `products/*/ml/**` | нет | как выше |
 | `tester` | all | `products/*/tests/e2e/**` | нет | читает Vault `secret/products/<продукт>/stage/*`; код не правит; логи — HTTP-API VictoriaLogs |
-| `ops` | all | `platform/**`, `stacks/**`, `products/*/deploy/**`, `arch/ops/**`, `arch/*.hcl`, `arch/views/**`, `arch/root.md`, `knowledge/operations/**` | нет | `kubectl` всё; `vault`; `product-create`; `stack-deploy`; `dg *`; теги `vX.Y.Z`; gitolite и Authelia |
+| `ops` | all | `platform/**`, `stacks/**`, `products/*/deploy/**`, `arch/ops/**`, `arch/*.hcl`, `arch/views/**`, `arch/root.md`, `knowledge/operations/**` | нет | `kubectl` всё; `vault`; `product-create`; `stack-deploy`; `host -s`, `platform-install`, `office-connect`; `dg *`; теги `vX.Y.Z`; gitolite и Authelia |
 | `monitoring` | all | `knowledge/operations/monitoring/**`, `spec/*/incidents/**` | нет | `kubectl` на чтение; VictoriaLogs/VictoriaMetrics HTTP; без `ask` |
 | `security` | all | `knowledge/security/**` | нет | `kubectl` на чтение; сканеры; web |
 | `methodologist` | all | `knowledge/general/**`, `knowledge/methodology/**`, `skills/**` | нет | `office-deliver`; единственный в `main` репозитория `skills`; web |
 | `finance` | all | `knowledge/finance/**` | нет | `kubectl` на чтение; PromQL/LogsQL; web; без `ask` |
-| `meta` | primary | `platform/host/**` | **`* deny`** | `host <команда>`; не взаимодействует с другими без явного указания заказчика; никто, включая PM, его не вызывает |
+| `meta` | primary | `platform/host/**` | **`* deny`** | `host <команда>` — только сервер офиса; не взаимодействует с другими без явного указания заказчика; никто, включая PM, его не вызывает |
 
 Свои папки в `knowledge/` каждая роль пишет по `raci.md` (владельцы отделов).
 
@@ -175,7 +175,7 @@ description: Используй, когда нужно проверить зад
 | Владелец | Скиллы |
 |---|---|
 | все | `spec-artifacts` (структура `spec`, шаблоны), `taskwarrior`, `git-workflow`, `secrets` |
-| `pm` | `customer-interview`, `backlog`, `acceptance-report` (приёмка, мотивированный отказ, рассылка согласований) |
+| `pm` | `customer-interview`, `environment-setup`, `backlog`, `acceptance-report` (приёмка, мотивированный отказ, рассылка согласований) |
 | `business-analyst` | `feature-card`, `product-card` |
 | `data-analyst` | `data-research` |
 | `architect` | `adr` (типовой шаблон + MADR), `c4-dg` (C1–C3 и ops-архитектура в моделях dg по навыку dg; Mermaid — только иллюстрация в ADR), `domain-events` |
@@ -183,7 +183,7 @@ description: Используй, когда нужно проверить зад
 | `techlead` | `task-breakdown`, `code-review`, `release-stage` |
 | разработчики | `python-service`, `react-web`, `rust-client`, `etl-pipeline`, `ml-pipeline` |
 | `tester` | `test-signoff` |
-| `ops` | `deploy-prod`, `access-management`, `platform-change`, `incident`, `dev-stack` |
+| `ops` | `server-install`, `deploy-prod`, `access-management`, `platform-change`, `incident`, `dev-stack` |
 | `security` | `security-review` |
 | `monitoring` | `health-check`, `incident` |
 | `finance` | `cost-review`, `weekly-audit` |

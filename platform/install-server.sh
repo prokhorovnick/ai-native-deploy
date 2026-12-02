@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Инфраструктура среды AI-native разработки на выделенном сервере Debian 13 (minimal): k3s, Istio, git, Taskwarrior,
 # Vault, Authelia, Kafka, логи и метрики, реестр и сборка образов. Офис (OpenChamber с агентами) стоит отдельно
-# (install.sh в корне) и подключается к инфраструктуре туннелем WireGuard. Запускает meta из офиса (platform-install)
-# по поручению заказчика; можно и руками. Повторный запуск ничего не стирает.
+# (install.sh в корне) и подключается к инфраструктуре туннелем WireGuard. Запускает ops из офиса (platform-install)
+# по задаче подготовки среды; можно и руками. Повторный запуск ничего не стирает.
 #
 #   sudo platform/install-server.sh --domain ai.example.com --meta-pubkey-file meta.pub --office-wg-pubkey-file office-wg.pub
 #   sudo platform/install-server.sh --profile local …     # стенд в Docker: домен localtest.me, без проверок ресурсов
@@ -17,6 +17,7 @@ PASSWORD_FILE=""
 META_PUBKEY_FILE=""
 OFFICE_WG_PUBKEY_FILE=""
 OFFICE_ADDR=""
+OFFICE_DOMAIN=""
 INTERACTIVE=1
 FIREWALL=1
 ONLY_STEPS=""
@@ -24,11 +25,12 @@ ONLY_STEPS=""
 usage() {
   cat <<'EOF'
 Использование: sudo platform/install-server.sh [флаги]
-  --domain <имя>                 домен: OpenChamber на https://<имя>, сервисы на https://<сервис>.<имя>
+  --domain <имя>                 домен: OpenChamber на https://<имя> (если нет --office-domain), сервисы на https://<сервис>.<имя>
   --password-file <файл>         пароль заказчика для входа в сервисы (Authelia); без флага — сгенерируется
   --meta-pubkey-file <файл>      публичный ключ meta из офиса (вход на этот сервер для обслуживания)
   --office-wg-pubkey-file <файл> публичный ключ WireGuard офиса — туннель офис ↔ инфраструктура
   --office-addr <ip>             адрес офиса: туннель и SSH принимаются только с него (по умолчанию — с любого)
+  --office-domain <имя>          у офиса свой домен (HTTPS на сервере офиса): вход инфраструктуры OpenChamber не отдаёт
   --no-firewall                  не ставить фаервол хоста
   --profile local|server         local — стенд в Docker (без проверок ресурсов, домен localtest.me)
   --steps a,b,c                  выполнить только эти шаги
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
     --meta-pubkey-file) META_PUBKEY_FILE="$2"; shift 2 ;;
     --office-wg-pubkey-file) OFFICE_WG_PUBKEY_FILE="$2"; shift 2 ;;
     --office-addr) OFFICE_ADDR="$2"; shift 2 ;;
+    --office-domain) OFFICE_DOMAIN="$2"; shift 2 ;;
     --no-firewall) FIREWALL=0; shift ;;
     --profile) PROFILE="$2"; shift 2 ;;
     --steps) ONLY_STEPS="$2"; shift 2 ;;
@@ -52,7 +55,7 @@ while [ $# -gt 0 ]; do
     *) printf 'неизвестный флаг: %s\n' "$1" >&2; usage; exit 2 ;;
   esac
 done
-export META_PUBKEY_FILE OFFICE_WG_PUBKEY_FILE OFFICE_ADDR FIREWALL WITH_WEB=0
+export META_PUBKEY_FILE OFFICE_WG_PUBKEY_FILE OFFICE_ADDR OFFICE_DOMAIN FIREWALL WITH_WEB=0
 
 set -a
 # shellcheck source=platform/versions.env

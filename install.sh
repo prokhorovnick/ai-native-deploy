@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Установка офиса: OpenChamber с OpenCode и командой из 17 агентов (регламенты, агенты, скиллы — из этого репозитория).
 # Только офис, без инфраструктуры: её потом готовят сами агенты на выделенном сервере (процесс «Подготовка среды»,
-# PM → @meta). Сервер офиса: Debian 12/13, от 2 ГБ ОЗУ, Docker (ставится сам). Повторный запуск ничего не стирает.
+# PM → ops). Сервер офиса: Debian 12/13, от 2 ГБ ОЗУ, Docker (ставится сам). Повторный запуск ничего не стирает.
 #
 #   git clone https://github.com/prokhorovnick/ai-native-deploy && cd ai-native-deploy && sudo ./install.sh
+#   sudo ./install.sh --domain opencode.example.com     # HTTPS (Let's Encrypt) на домене, порт 3000 только локально
 #
 # Пароль OpenChamber спрашивается при установке (или --password-file). Ключ модели вносится в OpenChamber Desktop.
 set -euo pipefail
@@ -12,7 +13,8 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CT=ai-native-office
 IMAGE=ai-native/office
 STATE=/var/lib/ai-native/office
-MEMORY=2g
+MEMORY=""
+DOMAIN=""
 PORT=3000
 PASSWORD_FILE=""
 LLM_ENV=""
@@ -22,7 +24,9 @@ usage() {
   cat <<'EOF'
 Использование: sudo ./install.sh [флаги]
   --password-file <файл>   пароль OpenChamber из файла (первая строка); без флага — спросит
-  --memory <объём>         предел памяти офиса (по умолчанию 2g)
+  --domain <имя>           HTTPS на домене (A-запись на этот сервер, порты 80 и 443): Caddy + Let's Encrypt;
+                           порт OpenChamber тогда открыт только локально
+  --memory <объём>         предел памяти офиса (по умолчанию 2g; на сервере меньше 2,6 ГБ — ОЗУ минус 512 МБ)
   --port <порт>            порт OpenChamber на сервере (по умолчанию 3000)
   --llm-env <файл>         для автоматических проверок: OPENCODE_GO_API_KEY, LLM_DEFAULT_MODEL (обычно ключ модели
                            вносится в Desktop)
@@ -35,6 +39,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --password-file) PASSWORD_FILE="$2"; shift 2 ;;
     --memory) MEMORY="$2"; shift 2 ;;
+    --domain) DOMAIN="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --llm-env) LLM_ENV="$2"; shift 2 ;;
     --non-interactive) INTERACTIVE=0; shift ;;
@@ -60,10 +65,22 @@ disk_gb=$(df -BG --output=avail /var/lib | tail -1 | tr -dc '0-9')
 [ "$disk_gb" -ge 15 ] || die "нужно от 15 ГБ свободного места в /var/lib, здесь ${disk_gb} ГБ"
 ok "${PRETTY_NAME}, $(uname -m), ${mem_mb} МБ ОЗУ, свободно ${disk_gb} ГБ"
 install -d -m 700 "$STATE"
+if [ -z "$MEMORY" ]; then
+  if [ "$mem_mb" -ge 2600 ]; then MEMORY=2g; else MEMORY="$((mem_mb - 512))m"; fi
+fi
+# Домен запоминается: повторный запуск без --domain оставляет прежний.
+if [ -n "$DOMAIN" ]; then
+  [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || die "домен неверного вида: ${DOMAIN}"
+  printf '%s\n' "$DOMAIN" > "${STATE}/domain"
+elif [ -s "${STATE}/domain" ]; then
+  DOMAIN="$(cat "${STATE}/domain")"
+fi
 
 step "Docker и пакеты"
 need=()
-for p in docker.io docker-cli git openssh-server sudo curl ca-certificates python3; do
+pkgs=(docker.io docker-cli git openssh-server sudo curl ca-certificates python3)
+[ -n "$DOMAIN" ] && pkgs+=(caddy)
+for p in "${pkgs[@]}"; do
   dpkg -s "$p" >/dev/null 2>&1 || need+=("$p")
 done
 if [ "${#need[@]}" -gt 0 ]; then
@@ -145,19 +162,22 @@ docker run --rm -i --entrypoint sh -v ai-native-office-run:/r "${IMAGE}:${src_su
 docker run --rm -i --entrypoint sh -v ai-native-office-run:/r "${IMAGE}:${src_sum}" -c '
   cat > /r/meta/id_ed25519.pub && chown 1000:1000 /r/meta/id_ed25519.pub' < "${STATE}/meta_ed25519.pub"
 gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+# Строку этого хоста заменяем, ключи серверов среды (host add) сохраняем.
 printf '%s %s\n' "$gw" "$(cut -d' ' -f1-2 /etc/ssh/ssh_host_ed25519_key.pub)" \
-  | docker run --rm -i --entrypoint sh -v ai-native-office-run:/r "${IMAGE}:${src_sum}" -c '
-    cat > /r/meta/known_hosts && chown 1000:1000 /r/meta/known_hosts'
+  | docker run --rm -i --entrypoint sh -e GW="$gw" -v ai-native-office-run:/r "${IMAGE}:${src_sum}" -c '
+    k=/r/meta/known_hosts; touch "$k"; grep -v "^${GW} " "$k" > "$k.new" || true; cat >> "$k.new"
+    mv "$k.new" "$k" && chown 1000:1000 "$k"'
 
 # Контейнер пересоздаётся, если сменились образ, память, порт или пароль (тома с данными остаются).
-cfg="$(printf '%s %s %s %s' "${IMAGE}:${src_sum}" "$MEMORY" "$PORT" "$(sha256sum "${STATE}/office.env" | cut -c1-12)" | sha256sum | cut -c1-12)"
+bind="${PORT}:3000"; [ -n "$DOMAIN" ] && bind="127.0.0.1:${PORT}:3000"
+cfg="$(printf '%s %s %s %s' "${IMAGE}:${src_sum}" "$MEMORY" "$bind" "$(sha256sum "${STATE}/office.env" | cut -c1-12)" | sha256sum | cut -c1-12)"
 if [ "$(docker inspect -f '{{index .Config.Labels "ai-native.config"}}' "$CT" 2>/dev/null || true)" != "$cfg" ]; then
   docker rm -f "$CT" >/dev/null 2>&1 || true
   docker run -d --name "$CT" --restart unless-stopped --label "ai-native.config=${cfg}" \
     --memory "$MEMORY" --memory-swap "$MEMORY" \
     --cap-add NET_ADMIN \
     --env-file "${STATE}/office.env" \
-    -p "${PORT}:3000" \
+    -p "$bind" \
     -v ai-native-office-data:/data -v ai-native-office-run:/var/run/office \
     "${IMAGE}:${src_sum}" >/dev/null || die "контейнер офиса не запустился"
   ok "контейнер ${CT} запущен (память до ${MEMORY})"
@@ -175,12 +195,26 @@ echo
 [ "$code" = 200 ] || die "OpenChamber не ответил за 10 минут: docker logs ${CT}"
 ok "OpenChamber отвечает"
 
+if [ -n "$DOMAIN" ]; then
+  step "HTTPS: ${DOMAIN}"
+  printf '%s {\n\treverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" > /etc/caddy/Caddyfile
+  systemctl enable caddy >/dev/null 2>&1 || true
+  systemctl reload caddy >/dev/null 2>&1 || systemctl restart caddy || die "Caddy не запустился: journalctl -u caddy"
+  for _ in $(seq 1 30); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "https://${DOMAIN}/" 2>/dev/null || true)"
+    [ "$code" = 200 ] && break; sleep 4
+  done
+  if [ "$code" = 200 ]; then ok "https://${DOMAIN} отвечает (сертификат Let's Encrypt)"
+  else warn "https://${DOMAIN} пока не отвечает: A-запись на этот сервер, порты 80 и 443; journalctl -u caddy"; fi
+fi
+
 step "Проверка офиса"
 OC_URL="http://127.0.0.1:${PORT}" bash "${REPO_DIR}/tests/office-smoke.sh" || warn "не все проверки офиса прошли — см. выше"
 
 addr="$(hostname -I | awk '{print $1}')"
+url="http://${addr}:${PORT}"; [ -n "$DOMAIN" ] && url="https://${DOMAIN}"
 step "Готово"
-printf '  OpenChamber Desktop → Settings → Remote Instances → Add server: http://%s:%s, пароль — заданный выше.\n' "$addr" "$PORT"
+printf '  OpenChamber Desktop → Settings → Remote Instances → Add server: %s, пароль — заданный выше.\n' "$url"
 printf '  Ключ модели: в Desktop подключите провайдера (например, OpenCode Go) и выберите модель.\n'
-printf '  Первая задача PM: «Подготовь среду для продакшна» — он спросит серверы и проведёт через установку.\n'
-printf '  Порт %s открыт без шифрования: до готовой среды заходите через SSH-туннель или в доверенной сети.\n' "$PORT"
+printf '  Первая задача PM: «Разверни среду на сервере <адрес>, домен <домен>» — Ops поставит инфраструктуру.\n'
+[ -n "$DOMAIN" ] || printf '  Порт %s открыт без шифрования: лучше --domain или SSH-туннель.\n' "$PORT"

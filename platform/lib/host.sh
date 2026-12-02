@@ -11,12 +11,32 @@ host_preflight() {
   cpu=$(nproc)
   disk_gb=$(df -BG --output=avail /var/lib | tail -1 | tr -dc '0-9')
   if [ "$PROFILE" = "server" ]; then
-    [ "$mem_mb" -ge 7500 ] || die "нужно от 8 ГБ ОЗУ, здесь ${mem_mb} МБ"
-    [ "$cpu" -ge 4 ] || warn "рекомендуется от 4 vCPU, здесь ${cpu}"
-    [ "$disk_gb" -ge 40 ] || die "нужно от 40 ГБ свободного места в /var/lib, здесь ${disk_gb} ГБ"
+    [ "$mem_mb" -ge 3500 ] || die "нужно от 4 ГБ ОЗУ (рекомендуется 8), здесь ${mem_mb} МБ"
+    [ "$cpu" -ge 2 ] || die "нужно от 2 vCPU (рекомендуется 4), здесь ${cpu}"
+    [ "$cpu" -ge 4 ] || warn "рекомендуется от 4 vCPU, здесь ${cpu}: сборки и установка будут медленнее"
+    [ "$disk_gb" -ge 25 ] || die "нужно от 25 ГБ свободного места в /var/lib (рекомендуется 60), здесь ${disk_gb} ГБ"
+    if [ "$mem_mb" -lt 7500 ]; then
+      warn "ОЗУ ${mem_mb} МБ меньше рекомендуемых 8 ГБ: добавляю swap, под нагрузкой сервисы будут медленнее"
+      host_swap
+    fi"
   fi
   ok "${PRETTY_NAME}, ${mem_mb} МБ ОЗУ, ${cpu} vCPU, свободно ${disk_gb} ГБ"
   mkdir -p "$SECRETS_DIR"; chmod 700 "$STATE_DIR" "$SECRETS_DIR"
+}
+
+# Swap 4 ГБ при малой памяти: файл /swapfile, в fstab; повторный запуск ничего не меняет.
+host_swap() {
+  if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -gt 1000000 ]; then
+    ok "swap уже есть: $(free -h | awk '/Swap/ {print $2}')"; return 0
+  fi
+  [ -f /swapfile ] || { fallocate -l 4G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none; }
+  chmod 600 /swapfile
+  mkswap /swapfile >/dev/null 2>&1 || true
+  swapon /swapfile 2>/dev/null || true
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  sysctl -q -w vm.swappiness=10 || true
+  echo 'vm.swappiness=10' > /etc/sysctl.d/90-ai-native-swap.conf
+  ok "swap 4 ГБ: /swapfile"
 }
 
 host_packages() {

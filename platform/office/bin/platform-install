@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# platform-install — инфраструктура на выделенном сервере, только для роли meta (as-role meta platform-install …).
-#   platform-install <сервер> [--domain <домен> | --lab] [--office-addr <ip>]   поставить или обновить (в фоне)
-#   platform-install status <сервер>                                            ход установки: шаги и итог
-# Сервер записан командой host add. На сервер уходят: снимок установки из образа офиса, публичный ключ meta,
+# platform-install — инфраструктура на выделенном сервере, только для роли meta (as-role ops platform-install …).
+#   platform-install <сервер> [--domain <домен> | --lab] [--office-domain <домен>] [--office-addr <ip>] [--steps <шаги>]
+#                                         поставить или обновить (в фоне); --steps — только перечисленные шаги
+#   platform-install status <сервер>      ход установки: шаги и итог
+# Сервер записан командой host add. На сервер уходят: main репозитория platform (там правки ops; нет — снимок из образа
+# офиса), публичный ключ офиса для серверов,
 # публичный ключ туннеля офиса и (пока офис в режиме local) его репозитории — связками, с историей.
 # Пароли и ключи моделей на сервер не уходят: пароль входа заказчика в сервисы сервер создаёт сам.
 set -euo pipefail
@@ -14,7 +16,7 @@ LOG=/var/log/ai-native-install.log
 RC=/var/log/ai-native-install.rc
 
 die() { printf 'platform-install: %s\n' "$*" >&2; exit 2; }
-[ "${OFFICE_ROLE:-}" = meta ] || die "команда только для роли meta: as-role meta platform-install …"
+case "${OFFICE_ROLE:-}" in ops|meta) ;; *) die "команда для роли ops: as-role ops platform-install …" ;; esac
 [ $# -ge 1 ] || die "использование: platform-install <сервер> [--domain <домен> | --lab] [--office-addr <ip>] | status <сервер>"
 
 remote() { host -s "$SRV" "$@"; }
@@ -38,13 +40,15 @@ if [ "$1" = status ]; then
 fi
 
 SRV="$1"; shift
-[ -r "${HOSTS}/${SRV}" ] || die "нет сервера ${SRV}: as-role meta host add ${SRV} <адрес>"
+[ -r "${HOSTS}/${SRV}" ] || die "нет сервера ${SRV}: as-role ops host add ${SRV} <адрес>"
 args=(--non-interactive)
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) [[ "${2:-}" =~ ^[a-z0-9.-]+$ ]] || die "домен неверного вида"; args+=(--domain "$2"); DOMAIN="$2"; shift 2 ;;
     --lab) args+=(--profile local); LAB=1; shift ;;
     --office-addr) [[ "${2:-}" =~ ^[0-9.]+$ ]] || die "адрес офиса — IPv4"; args+=(--office-addr "$2"); shift 2 ;;
+    --office-domain) [[ "${2:-}" =~ ^[a-z0-9.-]+$ ]] || die "домен офиса неверного вида"; args+=(--office-domain "$2"); shift 2 ;;
+    --steps) [[ "${2:-}" =~ ^[a-z,]+$ ]] || die "шаги — через запятую: --steps roles,office"; args+=(--steps "$2"); shift 2 ;;
     *) die "неизвестный флаг: $1" ;;
   esac
 done
@@ -57,6 +61,13 @@ wg pubkey < "${WG}/office.key" > "${WG}/office.pub"
 pay="$(mktemp -d)"
 trap 'rm -rf "$pay"' EXIT
 mkdir -p "${pay}/ai-native"
+if [ -z "${OFFICE_SRC:-}" ] && git clone -q --depth 1 git@git.office.svc.cluster.local:platform "${pay}/src" 2>/dev/null \
+    && [ -x "${pay}/src/platform/install-server.sh" ]; then
+  echo "источник установки: platform@$(git -C "${pay}/src" rev-parse --short=8 HEAD)"
+  rm -rf "${pay}/src/.git"; SRC="${pay}/src"
+else
+  echo "источник установки: снимок образа офиса"
+fi
 tar -C "$SRC" --exclude=./tests/results -cf - . | tar -x -C "${pay}/ai-native"
 install -d "${pay}/ai-native/.office" "${pay}/ai-native/.seed-bundles"
 host key > "${pay}/ai-native/.office/meta.pub"
@@ -92,4 +103,4 @@ read -r target _ < "${HOSTS}/${SRV}"
   printf 'INFRA_SERVER=%s\nINFRA_ADDR=%s\n' "$SRV" "${target#*@}"
   printf 'INFRA_DOMAIN=%s\nINFRA_LAB=%s\n' "${DOMAIN:-}" "${LAB:-0}"
 } > /var/run/office/infra.env
-echo "установка запущена на ${SRV} в фоне (20–40 минут). Ход: as-role meta platform-install status ${SRV}"
+echo "установка запущена на ${SRV} в фоне (20–40 минут). Ход: as-role ops platform-install status ${SRV}"

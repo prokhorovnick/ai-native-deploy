@@ -14,7 +14,7 @@ description: "Используй, когда нужно изменить пла�
 - Инфраструктура новой роли: ключ git, kubeconfig, политика Vault, учётка Authelia (по запросу `methodologist`).
 
 ## Никогда не использовать для
-- Правки хоста (пакеты, sshd, k3s на хосте, диск, sudo): это `@meta` по просьбе заказчика.
+- Правки сервера офиса: это `@meta` по просьбе заказчика.
 - Выкатки продуктов — скилл по выкатке в prod; доступов точечно — скилл по управлению доступами.
 - Решений об архитектуре: изменение состава платформы идёт через ADR (D2: «изменение платформы или хоста»).
 
@@ -32,9 +32,8 @@ description: "Используй, когда нужно изменить пла�
    ServiceAccount и kubeconfig роль получит от шага `roles` по `ROLE_TABLE`; ключ git — шаг `git`; учётка Authelia — шаг `security`. Права — `APPROVE security`. Готово: все три файла согласованы с `conventions.md`.
 5. **Слияние.** `as-role ops git commit … -m "Task: <uuid8>"`; `main` репозитория `platform` — ops и meta: `as-role ops git switch main && as-role ops git merge --ff-only feature/<слаг>-<uuid8>`,
    `as-role ops git push origin main`. Готово: коммит в `main`.
-6. **Применение — только `install.sh` на хосте.** Из пода манифесты `platform/k8s/*` не применяешь: прямой `kubectl apply` шаблона
-   однажды оставил Kafka без образа; запись ролей в namespaces платформы отклоняет политика допуска `office-platform-readonly`. Аннотируй `HANDOFF ops -> pm: нужен install.sh --steps <шаги> на хосте; изменения platform@<sha8>;
-   последствия: <простой>` — PM просит заказчика написать `@meta`. Остальные задачи не блокируй. Готово: запрос на хост передан.
+6. **Применение — только установкой: `as-role ops platform-install <сервер> --steps <шаги>`** (ход — `platform-install status <сервер>`). Из пода манифесты `platform/k8s/*` не применяешь: прямой `kubectl apply` шаблона
+   однажды оставил Kafka без образа; запись ролей в namespaces платформы отклоняет политика допуска `office-platform-readonly`. Простой сервисов — предупреди PM аннотацией до запуска. Готово: «итог: готово».
 7. **Проверка после установки.** `as-role ops kubectl get pods -A | grep -v Running`; затронутые компоненты Ready; логи и метрики приходят (запросы — `knowledge/operations/observability.md`).
    Сбой — откат: `git revert <sha>` и повторное применение; сообщи PM.
 8. **Архитектура.** В тот же день обнови `arch/ops/platform.hcl`, `arch/ops/platform.md` (источник правды — модель dg: сначала она, потом текст), `dg fmt -C arch`, `dg check -C arch` без ошибок.
@@ -42,7 +41,7 @@ description: "Используй, когда нужно изменить пла�
 
 ## Проверь
 - [ ] Есть основание (ADR, `APPROVE finance`, `APPROVE security` по ролям); версия — только в `versions.env`.
-- [ ] Изменение в `main` репозитория `platform`; применение выполнено или передано PM → `@meta`.
+- [ ] Изменение в `main` репозитория `platform`; применение выполнено (`platform-install status` — «итог: готово»).
 - [ ] Затронутые компоненты Ready, логи и метрики идут.
 - [ ] `arch/ops/platform.*` обновлены, `dg check` без ошибок.
 

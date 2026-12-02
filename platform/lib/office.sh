@@ -34,7 +34,9 @@ step_office() {
   ok "туннель: инфраструктура ${OFFICE_WG_NET}.1 ↔ офис ${OFFICE_WG_IP}, порт 51820/udp"
   apply_tpl "${REPO_DIR}/platform/k8s/72-office-link.yaml"
   # С доменом (и на стенде — localtest.me) — HTTPS на имени домена; сервер без домена — HTTP на адресе.
-  if [ -n "$DOMAIN" ] || [ "$PROFILE" = "local" ]; then
+  if [ -n "${OFFICE_DOMAIN:-}" ]; then
+    kc -n office delete httproute openchamber openchamber-redirect --ignore-not-found >/dev/null 2>&1 || true
+  elif [ -n "$DOMAIN" ] || [ "$PROFILE" = "local" ]; then
     kc -n office delete httproute openchamber --ignore-not-found >/dev/null 2>&1 || true
     apply_tpl "${REPO_DIR}/platform/k8s/71-openchamber-route-domain.yaml"
   else
@@ -44,7 +46,9 @@ step_office() {
 }
 
 office_public_url() {
-  if [ "$PROFILE" = "local" ]; then
+  if [ -n "${OFFICE_DOMAIN:-}" ]; then
+    echo "https://${OFFICE_DOMAIN} (сервер офиса)"
+  elif [ "$PROFILE" = "local" ]; then
     echo "https://localtest.me:8443 (стенд)"
   elif [ -n "$DOMAIN" ]; then
     echo "https://${DOMAIN}"
