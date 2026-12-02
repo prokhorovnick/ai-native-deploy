@@ -18,7 +18,7 @@ host_preflight() {
     if [ "$mem_mb" -lt 7500 ]; then
       warn "ОЗУ ${mem_mb} МБ меньше рекомендуемых 8 ГБ: добавляю swap, под нагрузкой сервисы будут медленнее"
       host_swap
-    fi"
+    fi
   fi
   ok "${PRETTY_NAME}, ${mem_mb} МБ ОЗУ, ${cpu} vCPU, свободно ${disk_gb} ГБ"
   mkdir -p "$SECRETS_DIR"; chmod 700 "$STATE_DIR" "$SECRETS_DIR"

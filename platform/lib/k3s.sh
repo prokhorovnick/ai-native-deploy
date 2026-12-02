@@ -23,7 +23,7 @@ EOF
     ok "k3s установлен"
   fi
   retry 60 3 kc get nodes >/dev/null 2>&1 || die "API k3s не отвечает"
-  kc wait --for=condition=Ready node --all --timeout=180s >/dev/null || die "узел не готов: kubectl describe node"
+  kc wait --for=condition=Ready node --all --timeout=420s >/dev/null || die "узел не готов: kubectl describe node"
   ok "узел готов"
   k3s_containerd_tune
 }
@@ -44,6 +44,6 @@ k3s_containerd_tune() {
   discard_unpacked_layers = true" "${dir}/config.toml" > "$tmpl"
   systemctl restart k3s
   retry 60 3 kc get nodes >/dev/null 2>&1 || die "API k3s не отвечает после перезапуска"
-  kc wait --for=condition=Ready node --all --timeout=180s >/dev/null || die "узел не готов после перезапуска"
+  kc wait --for=condition=Ready node --all --timeout=420s >/dev/null || die "узел не готов после перезапуска"
   ok "containerd: сжатые слои выбрасываются после распаковки"
 }

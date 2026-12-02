@@ -13,4 +13,4 @@
 | 7 | Логи | `curl -s http://victoria-logs.observability.svc.cluster.local:9428/select/logsql/query -d 'query=_time:5m \| stats count()'` | число > 0 |
 | 8 | Метрики | `curl -s http://victoria-metrics.observability.svc.cluster.local:8428/api/v1/query --data-urlencode 'query=up'` | все `"1"` |
 | 9 | Реестр и сборка | `curl -s http://registry.infra.svc.cluster.local:5000/v2/` ; `buildctl --addr tcp://buildkitd.infra.svc.cluster.local:1234 debug workers` | `{}`; есть worker |
-| 10 | Вход | `curl -sk -o /dev/null -w '%{http_code}' https://<домен>/` (стенд: `https://localtest.me` через вход недоступен из офиса — пропусти) | 200 (страница API OpenChamber) |
+| 10 | Вход | `curl -s -o /dev/null -w '%{http_code}' https://auth.<домен>/`; OpenChamber — `https://<домен офиса>/` (у офиса свой домен) или `https://<домен>/` (без него). Стенд: `https://localtest.me` из офиса недоступен — пропусти | 200; у офиса свой домен — `https://<домен>/` отдаёт 404, это норма: вход OpenChamber там не публикуется |
