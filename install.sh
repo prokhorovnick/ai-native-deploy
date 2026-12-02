@@ -62,7 +62,9 @@ step "Проверка хоста"
 mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 [ "$mem_mb" -ge 1800 ] || die "нужно от 2 ГБ ОЗУ, здесь ${mem_mb} МБ"
 disk_gb=$(df -BG --output=avail /var/lib | tail -1 | tr -dc '0-9')
-[ "$disk_gb" -ge 15 ] || die "нужно от 15 ГБ свободного места в /var/lib, здесь ${disk_gb} ГБ"
+# Первая установка тянет OpenChamber и собирает образ (~5 ГБ); обновлению хватает места на новый слой офиса.
+need_gb=15; docker image inspect "${IMAGE}:latest" >/dev/null 2>&1 && need_gb=5
+[ "$disk_gb" -ge "$need_gb" ] || die "нужно от ${need_gb} ГБ свободного места в /var/lib, здесь ${disk_gb} ГБ"
 ok "${PRETTY_NAME}, $(uname -m), ${mem_mb} МБ ОЗУ, свободно ${disk_gb} ГБ"
 install -d -m 700 "$STATE"
 if [ -z "$MEMORY" ]; then
@@ -152,6 +154,9 @@ else
   docker build -q --build-arg OPENCHAMBER_IMAGE="$OPENCHAMBER_IMAGE" -f "${ctx}/platform/office/Dockerfile" \
     -t "${IMAGE}:${src_sum}" -t "${IMAGE}:latest" "$ctx" >/dev/null || die "образ не собрался"
   ok "образ ${IMAGE}:${src_sum} собран (OpenChamber ${OPENCHAMBER_IMAGE##*:})"
+  # Прошлые версии образа офиса больше не нужны (контейнер пересоздаётся ниже).
+  docker image ls "$IMAGE" --format '{{.Tag}}' | grep -v -x -e latest -e "$src_sum" \
+    | while read -r t; do docker rmi "${IMAGE}:${t}" >/dev/null 2>&1 || true; done
 fi
 
 step "Офис"
