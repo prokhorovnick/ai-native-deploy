@@ -35,6 +35,7 @@ spec:
           readinessProbe:
             exec: {command: [test, -d, /data/task]}
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 256Mi}

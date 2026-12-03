@@ -60,10 +60,12 @@ spec:
           readinessProbe:
             httpGet: {path: /, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet: {path: /, port: http}
             initialDelaySeconds: 15
             periodSeconds: 20
+            timeoutSeconds: 5
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 256Mi}

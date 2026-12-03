@@ -31,10 +31,11 @@ fi
 # всех агентов.
 office_pull() {
   local repo before after i
-  [ "$MODE" = local ] || export GIT_SSH_COMMAND="ssh -i ${KEYS}/office -o IdentitiesOnly=yes -o UserKnownHostsFile=${KEYS}/known_hosts -o StrictHostKeyChecking=yes"
-  # После перезапуска git (или туннеля) поднимается не сразу — ждём его до минуты.
-  for i in $(seq 1 12); do
-    git ls-remote -q "git@${GIT_HOST}:skills" HEAD >/dev/null 2>&1 && break
+  # ConnectTimeout охватывает и приветствие SSH: перегруженный git инфраструктуры не должен держать нас минутами.
+  [ "$MODE" = local ] || export GIT_SSH_COMMAND="ssh -i ${KEYS}/office -o IdentitiesOnly=yes -o UserKnownHostsFile=${KEYS}/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
+  # После перезапуска git (или туннеля) поднимается не сразу — ждём его до двух минут.
+  for i in $(seq 1 8); do
+    timeout 30 git ls-remote -q "git@${GIT_HOST}:skills" HEAD >/dev/null 2>&1 && break
     sleep 5
   done
   for repo in spec arch knowledge skills platform stacks; do
@@ -78,8 +79,14 @@ if [ "$MODE" = local ]; then
   office_pull
   office-deliver --bootstrap || echo "агенты не доставлены — см. выше" >&2
 elif [ -r "${KEYS}/office" ]; then
-  office_pull
-  office-deliver --bootstrap || echo "агенты не доставлены — см. выше" >&2
+  # Инфраструктура может тормозить или не отвечать: офис её не ждёт. OpenChamber стартует сразу на том, что уже есть
+  # в томе данных (рабочая копия, агенты, конфиг), а синхронизация с git идёт в фоне и подтянет новое, когда git ответит.
+  (
+    office_pull
+    office-deliver --bootstrap || echo "агенты не доставлены — см. выше" >&2
+    python3 "${FILES}/render_config.py" || true
+    echo "синхронизация с инфраструктурой закончена"
+  ) &
 else
   echo "режим cluster, но нет ключа office: рабочая копия и агенты пропущены" >&2
 fi

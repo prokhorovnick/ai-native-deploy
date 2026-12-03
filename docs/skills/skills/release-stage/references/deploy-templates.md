@@ -36,9 +36,9 @@ spec:
             - secretRef: {name: search-api}        # создаёт Ops из Vault; значений здесь нет
           env:
             - {name: LOG_LEVEL, value: INFO}
-          startupProbe:   {httpGet: {path: /startz, port: ops}, periodSeconds: 5, failureThreshold: 30}
-          readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 10, timeoutSeconds: 1, failureThreshold: 3}
-          livenessProbe:  {httpGet: {path: /startz, port: ops}, periodSeconds: 10, timeoutSeconds: 1, failureThreshold: 6}
+          startupProbe:   {httpGet: {path: /startz, port: ops}, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3}
+          livenessProbe:  {httpGet: {path: /startz, port: ops}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
           resources:
             requests: {cpu: 50m, memory: 128Mi}      # из adr.md
             limits: {memory: 256Mi}
@@ -46,6 +46,12 @@ spec:
           volumeMounts: [{name: tmp, mountPath: /tmp}]
       volumes: [{name: tmp, emptyDir: {}}]
 ```
+
+**Пробы.** `timeoutSeconds` не меньше 5 у всех проб (по умолчанию 1 с: на нагруженном сервере проба не успевает, kubelet
+убивает здоровый под — база данных перезапускалась десятки раз). `exec`-проба (`pg_isready`, любая команда) запускает
+процесс каждые `periodSeconds` — для неё `periodSeconds` не меньше 20, liveness — `failureThreshold` не меньше 6.
+Для Postgres: `readinessProbe` — `exec: [pg_isready, -U, postgres]`, `periodSeconds: 20, timeoutSeconds: 5`;
+`livenessProbe` — то же с `initialDelaySeconds: 60, periodSeconds: 30, failureThreshold: 6`.
 
 ## `deploy/base/search-api/service.yaml`
 ```yaml
