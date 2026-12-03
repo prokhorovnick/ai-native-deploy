@@ -15,6 +15,7 @@ PROFILE=server
 DOMAIN=""
 PASSWORD_FILE=""
 META_PUBKEY_FILE=""
+DNS_UPSTREAM=""
 OFFICE_WG_PUBKEY_FILE=""
 OFFICE_ADDR=""
 OFFICE_DOMAIN=""
@@ -30,6 +31,7 @@ usage() {
   --meta-pubkey-file <файл>      публичный ключ meta из офиса (вход на этот сервер для обслуживания)
   --office-wg-pubkey-file <файл> публичный ключ WireGuard офиса — туннель офис ↔ инфраструктура
   --office-addr <ip>             адрес офиса: туннель и SSH принимаются только с него (по умолчанию — с любого)
+  --dns "<addr…>"                DNS узла (по умолчанию 9.9.9.9 149.112.112.112)
   --office-domain <имя>          у офиса свой домен (HTTPS на сервере офиса): вход инфраструктуры OpenChamber не отдаёт
   --no-firewall                  не ставить фаервол хоста
   --profile local|server         local — стенд в Docker (без проверок ресурсов, домен localtest.me)
@@ -46,6 +48,7 @@ while [ $# -gt 0 ]; do
     --meta-pubkey-file) META_PUBKEY_FILE="$2"; shift 2 ;;
     --office-wg-pubkey-file) OFFICE_WG_PUBKEY_FILE="$2"; shift 2 ;;
     --office-addr) OFFICE_ADDR="$2"; shift 2 ;;
+    --dns) DNS_UPSTREAM="${2//,/ }"; shift 2 ;;
     --office-domain) OFFICE_DOMAIN="$2"; shift 2 ;;
     --no-firewall) FIREWALL=0; shift ;;
     --profile) PROFILE="$2"; shift 2 ;;
@@ -55,7 +58,7 @@ while [ $# -gt 0 ]; do
     *) printf 'неизвестный флаг: %s\n' "$1" >&2; usage; exit 2 ;;
   esac
 done
-export META_PUBKEY_FILE OFFICE_WG_PUBKEY_FILE OFFICE_ADDR OFFICE_DOMAIN FIREWALL WITH_WEB=0
+export META_PUBKEY_FILE OFFICE_WG_PUBKEY_FILE OFFICE_ADDR OFFICE_DOMAIN DNS_UPSTREAM FIREWALL WITH_WEB=0
 
 set -a
 # shellcheck source=platform/versions.env
@@ -107,6 +110,7 @@ ask_domain() {
 
 step_preflight()  { host_preflight; }
 step_packages()   { host_packages; }
+step_dns()        { host_dns; }
 step_k3s()        { k3s_install; }
 step_meta()       { host_meta_user; }
 step_namespaces() {
@@ -118,7 +122,7 @@ step_namespaces() {
 step_istio()      { istio_install; }
 step_gateway()    { gateway_install; }
 
-ALL_STEPS="preflight packages firewall k3s meta namespaces istio gateway security kafka observability registry images git taskwarrior roles office smoke summary"
+ALL_STEPS="preflight packages dns firewall k3s meta namespaces istio gateway security kafka observability registry images git taskwarrior roles office smoke summary"
 
 run_step() {
   local s="$1"

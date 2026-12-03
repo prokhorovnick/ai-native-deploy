@@ -9,6 +9,7 @@ curl arm64 https://github.com/stunnel/static-curl/releases/download/8.23.0-1/cur
 make arm64 https://snapshot.debian.org/archive/debian/20250406T145741Z/pool/main/m/make-dfsg/make_4.4.1-2_arm64.deb 043219839669c431def9bb410c4a827f115ee5bf377469d55c4ed905f81f73be ./usr/bin/make
 pixi arm64 https://github.com/prefix-dev/pixi/releases/download/v0.85.0/pixi-aarch64-unknown-linux-musl.tar.gz 053b714663e5721d1362290279d66df98d3389f07cc4bb2782a9afa5a94d7ab3 pixi
 taskwarrior arm64 https://snapshot.debian.org/archive/debian/20261005T023518Z/pool/main/t/task/taskwarrior_3.5.0+dfsg-3+b2_arm64.deb 5ef24c7bf3deb28697803774191fb019bc69e05f79dee1389e51c724d0eeeedf ./usr/bin/task
+trivy arm64 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-ARM64.tar.gz fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 trivy
 kubectl amd64 https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4 -
 buildctl amd64 https://github.com/moby/buildkit/releases/download/v0.35.1/buildkit-v0.35.1.linux-amd64.tar.gz b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408 bin/buildctl
 jq amd64 https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64 b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f -
@@ -19,3 +20,4 @@ curl amd64 https://github.com/stunnel/static-curl/releases/download/8.23.0-1/cur
 make amd64 https://snapshot.debian.org/archive/debian/20250406T145741Z/pool/main/m/make-dfsg/make_4.4.1-2_amd64.deb 70a9709e665383b06068ccd423d62ea191b65355f318a25565dbf324b254cec6 ./usr/bin/make
 pixi amd64 https://github.com/prefix-dev/pixi/releases/download/v0.85.0/pixi-x86_64-unknown-linux-musl.tar.gz e3c34f16cb634d5f20ffd4aa60a2844b3cacbdb16b0566c2dfe1d89619f13cab pixi
 taskwarrior amd64 https://snapshot.debian.org/archive/debian/20261005T023518Z/pool/main/t/task/taskwarrior_3.5.0+dfsg-3+b2_amd64.deb 4020b0aca566e16edfcacd2862b08ce3bbab3640624968b4d32ae546b1a4cff3 ./usr/bin/task
+trivy amd64 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 trivy

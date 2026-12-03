@@ -6,6 +6,10 @@
 
 SEC_VAULT_ROLES="pm ops techlead tester data-analyst data-engineer"
 SEC_VAULT_TOKEN_PERIOD="87600h"
+# F2 (7fef3b25): корневой токен не хранится и не используется как рабочий. Root берётся
+# generate-root по ключу распечатки и recovery-токену (политика vault-recovery), затем сразу
+# отзывается; в vault-init.json остаётся только ключ. Recovery-токен — на хосте, офлайн с ключом.
+SEC_RECOVERY_FILE="${SECRETS_DIR}/vault-recovery-token"
 
 sec_https_port() {
   HTTPS_PORT="${HTTPS_PORT:-$([ "$PROFILE" = local ] && echo 8443 || echo 443)}"
@@ -43,6 +47,70 @@ sec_vault_status() { kc -n security exec vault-0 -c vault -- vault status -forma
 sec_vault_responds() { [[ "$(sec_vault_status)" == *'"initialized"'* ]]; }
 sec_root_token() { sed -n 's/.*"root_token": *"\([^"]*\)".*/\1/p' "${SECRETS_DIR}/vault-init.json"; }
 sec_unseal_key() { tr -d ' \n' < "${SECRETS_DIR}/vault-init.json" | sed -n 's/.*"unseal_keys_b64":\["\([^"]*\)".*/\1/p'; }
+
+# Корневой токен по требованию: generate-root с recovery-токеном и ключом распечатки.
+sec_vault_root_generate() {
+  local rec key init nonce otp enc tok
+  [ -s "${SEC_RECOVERY_FILE}" ] || return 1
+  rec="$(tr -d ' \n' < "${SEC_RECOVERY_FILE}")"
+  key="$(sec_unseal_key)"
+  [ -n "$rec" ] && [ -n "$key" ] || return 1
+  init="$(sec_vault "$rec" operator generate-root -init -format=json 2>/dev/null)" || return 1
+  nonce="$(printf '%s' "$init" | sed -n 's/.*"nonce": *"\([^"]*\)".*/\1/p')"
+  otp="$(printf '%s' "$init" | sed -n 's/.*"otp": *"\([^"]*\)".*/\1/p')"
+  [ -n "$nonce" ] && [ -n "$otp" ] || return 1
+  enc="$(printf '%s\n' "$key" | sec_vault_in "$rec" operator generate-root "-nonce=${nonce}" -format=json - 2>/dev/null \
+    | sed -n 's/.*"encoded_token": *"\([^"]*\)".*/\1/p')"
+  [ -n "$enc" ] || return 1
+  tok="$(sec_vault "$rec" operator generate-root "-decode=${enc}" "-otp=${otp}" 2>/dev/null | tr -d ' \n')"
+  [[ "$tok" == hvs.* ]] || return 1
+  printf '%s' "$tok"
+}
+
+# Политика и долгоживущий recovery-токен: только generate-root, без доступа к данным.
+sec_vault_recovery() {
+  local root="$1"
+  sec_vault_in "$root" policy write vault-recovery - >/dev/null <<'HCL' || die "не записана политика vault-recovery"
+path "sys/generate-root/attempt" {
+  capabilities = ["read", "update"]
+}
+path "sys/generate-root/update" {
+  capabilities = ["read", "update"]
+}
+path "sys/generate-root" {
+  capabilities = ["read"]
+}
+HCL
+  local rec=""
+  [ -s "${SEC_RECOVERY_FILE}" ] && rec="$(tr -d ' \n' < "${SEC_RECOVERY_FILE}")"
+  if [ -z "$rec" ] || ! sec_vault "$rec" token lookup >/dev/null 2>&1; then
+    ( umask 077
+      sec_vault "$root" token create -orphan -policy=vault-recovery -period=87600h \
+        -display-name=vault-recovery -field=token > "${SEC_RECOVERY_FILE}" ) \
+      || die "не выдан recovery-токен Vault"
+    [ -s "${SEC_RECOVERY_FILE}" ] || die "пустой recovery-токен Vault"
+  fi
+  chmod 600 "${SEC_RECOVERY_FILE}"
+  ok "recovery-токен Vault (generate-root): ${SEC_RECOVERY_FILE}; офлайн — вместе с ключом"
+}
+
+# Отозвать использованный root и убрать его из vault-init.json (остаётся ключ распечатки).
+sec_vault_root_release() {
+  local root="$1" f="${SECRETS_DIR}/vault-init.json"
+  sec_vault "$root" token revoke -self >/dev/null 2>&1 || warn "root не отозван"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$f" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d.pop("root_token", None)
+json.dump(d, open(p, "w"))
+PY
+  else
+    sed -i 's/,"root_token": *"[^"]*"//' "$f"
+  fi
+  ok "корневой токен отозван; в vault-init.json только ключ распечатки"
+}
 
 # StatefulSet не обновляет неготовый под (Vault до инициализации не Ready): пересоздаём его сами.
 sec_restart_stuck() {
@@ -83,9 +151,38 @@ sec_vault_unseal() {
   ok "Vault распечатан"
 }
 
+# Активность — только по статусу: не зависит от корневого токена (F2, 7fef3b25).
 sec_vault_active() {
-  local st; st="$(sec_vault_status)"
-  [[ "$st" == *'"sealed": false'* ]] && sec_vault "$(sec_root_token)" secrets list >/dev/null 2>&1
+  [[ "$(sec_vault_status)" == *'"sealed": false'* ]]
+}
+
+# Аудит включается до первой записи в secret/office/* (C1). Записи без значений: file -> stdout -> Fluent Bit.
+sec_vault_audit() {
+  local root="$1"
+  if [[ "$(sec_vault "$root" audit list -format=json 2>/dev/null | tr -d ' \n')" != *'"file/"'* ]]; then
+    sec_vault "$root" audit enable file file_path=stdout >/dev/null || die "не включён аудит Vault"
+  fi
+  ok "аудит Vault: file/ -> stdout"
+}
+
+# Персональная учётка заказчика в Vault UI (C2): userpass + политика только на чтение secret/office/*.
+sec_vault_customer() {
+  local root="$1" pw
+  if [[ "$(sec_vault "$root" auth list -format=json 2>/dev/null | tr -d ' \n')" != *'"userpass/"'* ]]; then
+    sec_vault "$root" auth enable userpass >/dev/null || die "не включён userpass в Vault"
+  fi
+  sec_vault_in "$root" policy write customer-ui - >/dev/null <<'HCL' || die "не записана политика customer-ui"
+path "secret/data/office/*" {
+  capabilities = ["read"]
+}
+path "secret/metadata/office/*" {
+  capabilities = ["read", "list"]
+}
+HCL
+  pw="$(sec_customer_password)"
+  printf '%s' "$pw" | sec_vault_in "$root" write auth/userpass/users/customer password=- policies=customer-ui,default >/dev/null \
+    || die "не создана учётка customer в Vault"
+  ok "учётка заказчика в Vault: userpass/customer (политика customer-ui)"
 }
 
 sec_vault_policies() {
@@ -132,12 +229,22 @@ sec_vault_install() {
   wait_rollout security statefulset/vault 300
   retry 30 2 sec_vault_active || die "Vault не стал активным"
   local root; root="$(sec_root_token)"
+  if [ -z "$root" ]; then
+    root="$(sec_vault_root_generate)" || die "нет корневого токена и generate-root не удался (проверьте ${SEC_RECOVERY_FILE})"
+  fi
+  sec_vault_audit "$root"
   if [[ "$(sec_vault "$root" secrets list -format=json | tr -d ' \n')" != *'"secret/"'* ]]; then
     sec_vault "$root" secrets enable -path=secret -version=2 kv >/dev/null || die "не включён kv-v2 на secret/"
   fi
   ok "kv-v2 на secret/"
   sec_vault_policies "$root"
   sec_vault_tokens "$root"
+  # F1 (7fef3b25): ключ распечатки в KV не хранится — рабочая копия на infra, офлайн-копии в 1a3d3f48.
+  sec_vault "$root" kv metadata delete secret/office/vault-unseal >/dev/null 2>&1 || true
+  sec_vault_customer "$root"
+  sec_vault_recovery "$root"
+  # F2 (7fef3b25): использованный root отзывается, в vault-init.json остаётся только ключ.
+  sec_vault_root_release "$root"
 }
 
 # Пользователи Authelia: customer (пароль OpenChamber) и по одному на роль. Хэши argon2 считает сама

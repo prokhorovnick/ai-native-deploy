@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # platform-install — инфраструктура на выделенном сервере, только для роли meta (as-role ops platform-install …).
-#   platform-install <сервер> [--domain <домен> | --lab] [--office-domain <домен>] [--office-addr <ip>] [--steps <шаги>]
+#   platform-install <сервер> [--domain <домен> | --lab] [--office-domain <домен>] [--office-addr <ip>] [--dns "<addr,addr>"] [--steps <шаги>]
 #                                         поставить или обновить (в фоне); --steps — только перечисленные шаги
 #   platform-install status <сервер>      ход установки: шаги и итог
 # Сервер записан командой host add. На сервер уходят: main репозитория platform (там правки ops; нет — снимок из образа
@@ -11,7 +11,9 @@ set -euo pipefail
 
 HOSTS=/var/run/office/hosts
 WG=/var/run/office/wg
-SRC="${OFFICE_SRC:-/opt/ai-native}"
+# Источник: явный PLATFORM_SRC (или непустой OFFICE_SRC не по умолчанию) — без clone;
+# иначе main репозитория platform; снимок образа — только если clone не удался.
+SRC="${PLATFORM_SRC:-${OFFICE_SRC:-/opt/ai-native}}"
 LOG=/var/log/ai-native-install.log
 RC=/var/log/ai-native-install.rc
 
@@ -47,6 +49,7 @@ while [ $# -gt 0 ]; do
     --domain) [[ "${2:-}" =~ ^[a-z0-9.-]+$ ]] || die "домен неверного вида"; args+=(--domain "$2"); DOMAIN="$2"; shift 2 ;;
     --lab) args+=(--profile local); LAB=1; shift ;;
     --office-addr) [[ "${2:-}" =~ ^[0-9.]+$ ]] || die "адрес офиса — IPv4"; args+=(--office-addr "$2"); shift 2 ;;
+    --dns) [[ "${2:-}" =~ ^[0-9.]+(,[0-9.]+)*$ ]] || die "DNS — IPv4 через запятую"; args+=(--dns "$2"); shift 2 ;;
     --office-domain) [[ "${2:-}" =~ ^[a-z0-9.-]+$ ]] || die "домен офиса неверного вида"; args+=(--office-domain "$2"); shift 2 ;;
     --steps) [[ "${2:-}" =~ ^[a-z,]+$ ]] || die "шаги — через запятую: --steps roles,office"; args+=(--steps "$2"); shift 2 ;;
     *) die "неизвестный флаг: $1" ;;
@@ -61,7 +64,8 @@ wg pubkey < "${WG}/office.key" > "${WG}/office.pub"
 pay="$(mktemp -d)"
 trap 'rm -rf "$pay"' EXIT
 mkdir -p "${pay}/ai-native"
-if [ -z "${OFFICE_SRC:-}" ] && git clone -q --depth 1 git@git.office.svc.cluster.local:platform "${pay}/src" 2>/dev/null \
+if [ -z "${PLATFORM_SRC:-}" ] && [ "${OFFICE_SRC:-/opt/ai-native}" = "/opt/ai-native" ] \
+    && git clone -q --depth 1 git@git.office.svc.cluster.local:platform "${pay}/src" 2>/dev/null \
     && [ -x "${pay}/src/platform/install-server.sh" ]; then
   echo "источник установки: platform@$(git -C "${pay}/src" rev-parse --short=8 HEAD)"
   rm -rf "${pay}/src/.git"; SRC="${pay}/src"

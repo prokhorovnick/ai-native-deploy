@@ -1,0 +1,13 @@
+{
+  "name": "office-secret-mask",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Плагин OpenCode: маскирование секретов в аргументах и выводе инструментов (d55eaac2, ac772872)",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "UNLICENSED"
+}

@@ -15,7 +15,7 @@ path "secret/data/office/*" {
 }
 
 path "secret/metadata/office/*" {
-  capabilities = ["read", "list"]
+  capabilities = ["create", "update", "patch", "read", "list"]
 }
 
 path "secret/data/products/+/stage/*" {

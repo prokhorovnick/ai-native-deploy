@@ -55,6 +55,23 @@ host_packages() {
   ok "curl, openssl, sshd, git, python3, wireguard, nftables на месте"
 }
 
+# DNS узла. Провайдерские 1.1.1.1/8.8.8.8 отдают 0 answers на youtube.com; Quad9 резолвит.
+# Значение — параметр установщика (--dns или DNS_UPSTREAM); шаг идемпотентен.
+host_dns() {
+  step "DNS узла"
+  local dns="${DNS_UPSTREAM:-9.9.9.9 149.112.112.112}" fb="${DNS_FALLBACK:-9.9.9.9}"
+  local f=/etc/systemd/resolved.conf.d/dns-servers.conf
+  install -d -m 755 /etc/systemd/resolved.conf.d
+  if [ -s "$f" ] && grep -qx "DNS=${dns}" "$f"; then
+    ok "DNS узла уже ${dns}"
+    return 0
+  fi
+  [ -s "$f" ] && cp -a "$f" "${f}.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+  printf '[Resolve]\nDNS=%s\nFallbackDNS=%s\n' "$dns" "$fb" > "$f"
+  systemctl restart systemd-resolved
+  ok "DNS узла: ${dns} (fallback ${fb})"
+}
+
 # meta — агент, который настраивает хост. Вход только по ключу, sudo без пароля.
 host_meta_user() {
   step "Пользователь meta"
@@ -68,7 +85,19 @@ host_meta_user() {
     install -m 644 "$META_PUBKEY_FILE" "${SECRETS_DIR}/meta_office.pub"
   fi
   [ -s "${SECRETS_DIR}/meta_office.pub" ] || die "нет ключа meta: передайте --meta-pubkey-file (ключ из офиса: as-role meta host key)"
-  install -m 600 -o meta -g meta "${SECRETS_DIR}/meta_office.pub" /home/meta/.ssh/authorized_keys
+  # Ключ офиса ограничен адресом выхода офиса (--office-addr): из контейнера с недоверенным текстом
+  # нельзя войти с другого адреса. Нет адреса — ключ без from= (не рекомендуется; R4).
+  if [ -n "${OFFICE_ADDR:-}" ]; then
+    ( umask 077
+      printf 'from="%s" %s\n' "$OFFICE_ADDR" "$(cat "${SECRETS_DIR}/meta_office.pub")" \
+        > /home/meta/.ssh/authorized_keys )
+    chown meta:meta /home/meta/.ssh/authorized_keys
+    chmod 600 /home/meta/.ssh/authorized_keys
+    ok "ключ meta ограничен from=\"${OFFICE_ADDR}\""
+  else
+    warn "OFFICE_ADDR не задан: ключ meta без from= (R4)"
+    install -m 600 -o meta -g meta "${SECRETS_DIR}/meta_office.pub" /home/meta/.ssh/authorized_keys
+  fi
   cat > /etc/ssh/sshd_config.d/90-ai-native.conf <<'EOF'
 Match User meta
     PasswordAuthentication no

@@ -154,9 +154,12 @@ else
   docker build -q --build-arg OPENCHAMBER_IMAGE="$OPENCHAMBER_IMAGE" -f "${ctx}/platform/office/Dockerfile" \
     -t "${IMAGE}:${src_sum}" -t "${IMAGE}:latest" "$ctx" >/dev/null || die "образ не собрался"
   ok "образ ${IMAGE}:${src_sum} собран (OpenChamber ${OPENCHAMBER_IMAGE##*:})"
-  # Прошлые версии образа офиса больше не нужны (контейнер пересоздаётся ниже).
-  docker image ls "$IMAGE" --format '{{.Tag}}' | grep -v -x -e latest -e "$src_sum" \
-    | while read -r t; do docker rmi "${IMAGE}:${t}" >/dev/null 2>&1 || true; done
+  # Прошлые версии образа офиса: один предыдущий (самый новый) оставляем для отката, более старые удаляем
+  # (контейнер пересоздаётся ниже; занятый контейнером образ docker rmi не удалит).
+  prev="$(docker image ls "$IMAGE" --format '{{.CreatedAt}}|{{.Tag}}' | sort -r | cut -d'|' -f2 \
+    | grep -v -x -e latest -e "$src_sum" || true)"
+  printf '%s\n' "$prev" | tail -n +2 \
+    | while read -r t; do [ -n "$t" ] && docker rmi "${IMAGE}:${t}" >/dev/null 2>&1 || true; done
 fi
 
 step "Офис"

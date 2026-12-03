@@ -1,4 +1,4 @@
-# VictoriaLogs (логи подов) и VictoriaMetrics (метрики узла и подов), хранение 14 дней.
+# VictoriaLogs (логи подов, включая аудит Vault) — 90 дней; VictoriaMetrics (метрики) — 14 дней.
 # vmui — за Authelia: logs.<домен>, metrics.<домен> (HTTPRoute и AuthorizationPolicy — шаг security).
 apiVersion: v1
 kind: Service
@@ -38,7 +38,8 @@ spec:
           image: ${VICTORIA_LOGS_IMAGE}
           args:
             - -storageDataPath=/storage
-            - -retentionPeriod=14d
+            # F5 (7fef3b25): аудит Vault хранится >=90 дней; при текущем ~7 МБ/сут том 2Gi вмещает ~280 дней.
+            - -retentionPeriod=90d
             - -httpListenAddr=:9428
           ports:
             - name: http
