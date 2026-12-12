@@ -12,9 +12,9 @@ RUN apt-get update -qq \
 
 COPY platform/office/entrypoint.sh platform/office/start.sh /opt/office/files/
 COPY platform/office/commands/office-hire.md /opt/office/files/commands/office-hire.md
-COPY platform/office/bin/as-role platform/office/bin/host platform/office/bin/office-hire /opt/office/bin/
+COPY platform/office/bin/host platform/office/bin/office-hire /opt/office/bin/
 RUN chmod 755 /opt/office/files/entrypoint.sh /opt/office/files/start.sh \
- && chmod 755 /opt/office/bin/as-role /opt/office/bin/host /opt/office/bin/office-hire
+ && chmod 755 /opt/office/bin/host /opt/office/bin/office-hire
 
 ENV PATH=/opt/office/bin:/home/openchamber/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     OPENCHAMBER_API_ONLY=true \
