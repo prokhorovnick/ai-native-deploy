@@ -29,7 +29,8 @@ code=$(python3 -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))
 [ "$code" = "200" ] && pass "вход паролем OpenChamber" || fail "вход паролем: ${code}"
 
 # В ядре агентов нет: в глобальном каталоге — пусто, встроенные (build, plan, general) — не в счёт.
-custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | wc -l' 2>/dev/null)"
+# В ядре агентов нет. OpenChamber сам создаёт служебный build.md с выбранной моделью — его не считаем.
+custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | grep -v "/build\.md$" | wc -l' 2>/dev/null)"
 [ "${custom:-0}" = "0" ] && pass "пользовательских агентов нет (ядро без харнесса)" || fail "в ядре есть агенты: ${custom}"
 
 tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg as-role host; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
