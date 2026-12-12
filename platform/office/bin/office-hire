@@ -7,7 +7,14 @@
 set -euo pipefail
 
 HARNESS_URL="${OFFICE_HARNESS_URL:-https://github.com/prokhorovnick/ai-native-harness}"
-REF="${1:-main}"
+# Версия — только если аргумент похож на имя ветки или тега; иначе аргумент игнорируем
+# (в команде можно писать словами: «/office-hire добавь агентов»).
+REF=main
+if [ $# -ge 1 ] && [[ "${1}" =~ ^[A-Za-z0-9._/-]{1,60}$ ]]; then
+  REF="$1"
+elif [ $# -ge 1 ]; then
+  printf 'office-hire: аргумент «%s» — не версия, беру main\n' "$1"
+fi
 PROJECT="${OFFICE_PROJECT_DIR:-$PWD}"
 TARGET="${PROJECT}/.opencode"
 LOCK="${TARGET}/harness.lock"
