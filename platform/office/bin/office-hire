@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# office-hire — нанимает агентов офиса в проект: кладёт агентов и скиллы из харнесса в .opencode/.
+# Запуск: в каталоге проекта (команда /office-hire в OpenChamber) или вручную:
+#   office-hire [версия]      — версия: тег или ветка харнесса; по умолчанию main
+# Что делает: скачивает харнесс и заменяет файлы, которые ставил раньше (список — в .opencode/harness.lock);
+# чужие файлы проекта не трогает. Печатает нанятых агентов, скиллы и заменённые файлы.
+set -euo pipefail
+
+HARNESS_URL="${OFFICE_HARNESS_URL:-https://github.com/prokhorovnick/ai-native-harness}"
+REF="${1:-main}"
+PROJECT="${OFFICE_PROJECT_DIR:-$PWD}"
+TARGET="${PROJECT}/.opencode"
+LOCK="${TARGET}/harness.lock"
+
+die() { printf 'office-hire: %s\n' "$*" >&2; exit 2; }
+
+[ -d "$PROJECT" ] || die "каталог проекта не найден: ${PROJECT}"
+command -v git >/dev/null || die "нужен git"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git clone -q --depth 1 --branch "$REF" "$HARNESS_URL" "${tmp}/harness" 2>/dev/null \
+  || die "не скачался харнесс ${HARNESS_URL} (${REF})"
+[ -d "${tmp}/harness/agents" ] || die "в харнессе нет каталога agents"
+
+sha="$(git -C "${tmp}/harness" rev-parse --short=8 HEAD)"
+
+install -d -m 755 "${TARGET}/agents" "${TARGET}/skills"
+
+# Прежние файлы харнесса убираем (только те, что ставили мы), затем ставим новые.
+replaced=()
+if [ -f "$LOCK" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ ! -e "${tmp}/harness/$f" ]; then
+      rm -f "${TARGET}/${f#harness/}" 2>/dev/null || true
+      replaced+=("удалён ${f#harness/}")
+    fi
+  done < "$LOCK"
+fi
+installed=()
+for f in $(cd "${tmp}/harness" && find agents skills -type f 2>/dev/null | sort); do
+  dest="${TARGET}/${f#harness/}"
+  install -d -m 755 "$(dirname "$dest")"
+  if [ -f "$dest" ] && ! cmp -s "${tmp}/harness/$f" "$dest"; then
+    replaced+=("заменён ${f#harness/}")
+  fi
+  install -m 644 "${tmp}/harness/$f" "$dest"
+  installed+=("${f#harness/}")
+done
+
+( cd "${tmp}/harness" && find agents skills -type f 2>/dev/null | sort ) > "$LOCK"
+
+agents="$(cd "${tmp}/harness/agents" && ls -1 *.md 2>/dev/null | sed 's/\.md$//' | tr '\n' ' ' | sed 's/ $//')"
+skills="$(cd "${tmp}/harness/skills" && ls -1 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+printf 'office-hire: харнесс %s (%s), версия %s\n' "$HARNESS_URL" "$sha" "$REF"
+printf 'office-hire: наняты агенты: %s\n' "${agents:-нет}"
+printf 'office-hire: скиллы: %s\n' "${skills:-нет}"
+printf 'office-hire: файлов установлено: %s\n' "${#installed[@]}"
+if [ "${#replaced[@]}" -gt 0 ]; then
+  printf 'office-hire: изменённых файлов: %s\n' "${#replaced[@]}"
+  printf '  %s\n' "${replaced[@]}"
+fi
