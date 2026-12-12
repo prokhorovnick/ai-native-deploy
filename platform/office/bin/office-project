@@ -43,12 +43,13 @@ PY
     python3 - "$SETTINGS" "$path" <<'PY'
 import json, os, sys, time
 settings, path = sys.argv[1], sys.argv[2]
-pid = "path_" + base64_of(path)
-
-
 def base64_of(p):
     import base64
-    return base64.b64encode(p.lstrip("/").encode()).decode()
+    # Как у OpenChamber: base64 полного пути без знака дополнения.
+    return base64.b64encode(p.encode()).decode().rstrip("=")
+
+
+pid = "path_" + base64_of(path)
 
 
 data = {}
