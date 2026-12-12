@@ -1,0 +1,13 @@
+# Секреты стенда и локальные значения
+local/
+*.local
+.tmp/
+tests/results/
+tests/stand/.env
+
+# Состояние оркестратора
+.slim/deepwork/
+
+.DS_Store
+__pycache__/
+*.pyc

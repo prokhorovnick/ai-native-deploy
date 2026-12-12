@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# host <команда…> — команда на сервере офиса (пользователь meta, sudo без пароля). Только для роли meta.
+#   as-role meta host uptime
+# Ключ meta и отпечаток сервера — в томе /var/run/office/meta (агентам закрыт правилами OpenCode).
+set -euo pipefail
+
+die() { printf 'host: %s\n' "$*" >&2; exit 2; }
+
+[ "${OFFICE_ROLE:-}" = meta ] || die "команда только для роли meta (сейчас ${OFFICE_ROLE:-нет})"
+[ $# -ge 1 ] || die "использование: as-role meta host <команда …>"
+
+KEY=/var/run/office/meta/id_ed25519
+KNOWN=/var/run/office/meta/known_hosts
+[ -s "$KEY" ] || die "нет ключа meta: переустановите офис (install.sh)"
+
+# Адрес сервера офиса — шлюз сети контейнера; HOST_IP (если задан) важнее.
+addr="${HOST_IP:-$(ip route show default 2>/dev/null | awk '{print $3; exit}')}"
+[ -n "$addr" ] || die "не удалось определить адрес сервера офиса"
+
+exec ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile="$KNOWN" -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+  "meta@${addr}" "$@"
