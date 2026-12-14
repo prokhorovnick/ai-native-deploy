@@ -4,10 +4,10 @@ ARG OPENCHAMBER_IMAGE
 FROM ${OPENCHAMBER_IMAGE}
 
 USER root
-# Инструменты офиса: git (работа в проекте), jq, python3, ripgrep.
+# Инструменты офиса: git (работа в проекте), jq, python3, ripgrep, mc (Midnight Commander).
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      curl git iproute2 jq less procps python3 ripgrep \
+      curl git iproute2 jq less mc procps python3 ripgrep \
  && rm -rf /var/lib/apt/lists/*
 
 COPY platform/office/entrypoint.sh platform/office/start.sh /opt/office/files/
