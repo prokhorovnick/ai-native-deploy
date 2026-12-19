@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# host <команда…> — команда на сервере офиса (пользователь meta, sudo без пароля). Доступ только у роли meta.
-#   host uptime
+# host <команда…> — команда на сервере офиса (пользователь meta, sudo без пароля). Только для роли meta.
+#   as-role meta host uptime
 # Ключ meta и отпечаток сервера — в томе /var/run/office/meta (агентам закрыт правилами OpenCode).
 set -euo pipefail
 
 die() { printf 'host: %s\n' "$*" >&2; exit 2; }
 
-[ $# -ge 1 ] || die "использование: host <команда …>"
+[ "${OFFICE_ROLE:-}" = meta ] || die "команда только для роли meta (сейчас ${OFFICE_ROLE:-нет})"
+[ $# -ge 1 ] || die "использование: as-role meta host <команда …>"
 
 KEY=/var/run/office/meta/id_ed25519
 KNOWN=/var/run/office/meta/known_hosts

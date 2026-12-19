@@ -152,6 +152,14 @@ else
     | while read -r t; do [ -n "$t" ] && docker rmi "${IMAGE}:${t}" >/dev/null 2>&1 || true; done
 fi
 
+step "Уборка офиса по расписанию"
+install -m 755 "${REPO_DIR}/platform/office/maintenance.sh" /usr/local/sbin/office-maintenance.sh
+install -m 644 "${REPO_DIR}/platform/office/office-maintenance.service" /etc/systemd/system/office-maintenance.service
+install -m 644 "${REPO_DIR}/platform/office/office-maintenance.timer" /etc/systemd/system/office-maintenance.timer
+systemctl daemon-reload >/dev/null 2>&1 || true
+systemctl enable --now office-maintenance.timer >/dev/null 2>&1 || true
+ok "таймер office-maintenance.timer: уборка раз в час, если диск занят больше 80%"
+
 step "Офис"
 docker volume create ai-native-office-data >/dev/null
 docker volume create ai-native-office-run >/dev/null
@@ -170,8 +178,13 @@ if [ "$(docker inspect -f '{{index .Config.Labels "ai-native.config"}}' "$CT" 2>
   docker rm -f "$CT" >/dev/null 2>&1 || true
   # OFFICE_DOCKER_NETWORK — своя сеть для контейнера (стенд: сеть по умолчанию совпадает с сетью самого стенда).
   net_args=(); [ -n "${OFFICE_DOCKER_NETWORK:-}" ] && net_args=(--network "${OFFICE_DOCKER_NETWORK}")
+  # ulimit core=0 — падающий процесс не пишет multi-гигабайтный core-дамп в слой контейнера (диск забивался
+  # так четыре раза за неделю). /tmp — tmpfs с лимитом: временные файлы OpenCode (work-деревья) не съедают диск
+  # и исчезают при перезапуске.
   docker run -d --name "$CT" --restart unless-stopped --label "ai-native.config=${cfg}" "${net_args[@]}" \
     --memory "$MEMORY" --memory-swap "$MEMORY" \
+    --ulimit core=0 \
+    --tmpfs /tmp:rw,size=2g,mode=1777 \
     --env-file "${STATE}/office.env" \
     -p "$bind" \
     -v ai-native-office-data:/data -v ai-native-office-run:/var/run/office \

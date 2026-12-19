@@ -1,0 +1,7 @@
+[Unit]
+Description=Уборка офиса: core-дампы, временные файлы, старые образы (если диск занят больше 80%)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/office-maintenance.sh

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# as-role <роль> <команда…> — выполнить команду от имени роли: автор коммитов и роль в окружении.
+# Пример: as-role meta host uptime
+set -euo pipefail
+
+die() { printf 'as-role: %s\n' "$*" >&2; exit 2; }
+
+[ $# -ge 2 ] || die "использование: as-role <роль> <команда …>"
+role="$1"; shift
+
+case "$role" in
+  meta) name="Meta" ;;
+  *) die "неизвестная роль «${role}»" ;;
+esac
+
+export GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="${role}@office.local"
+export GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="${role}@office.local"
+export OFFICE_ROLE="$role"
+
+exec "$@"
