@@ -3,7 +3,11 @@
 # Запуск на сервере офиса (root): bash tests/office-smoke.sh (так делает install.sh).
 #   OC_URL — адрес OpenChamber (по умолчанию http://127.0.0.1:3000); OFFICE_EXEC — как войти в контейнер офиса;
 #   OC_PASSWORD — пароль (по умолчанию из /var/lib/ai-native/office/office.env).
+{ set +x; } 2>/dev/null
 set -uo pipefail
+unset password
+password="${OC_PASSWORD-}"
+unset OC_PASSWORD
 OC_URL="${OC_URL:-http://127.0.0.1:3000}"
 OFFICE_EXEC="${OFFICE_EXEC:-docker exec -i -u openchamber -e HOME=/home/openchamber ai-native-office}"
 fails=0
@@ -19,14 +23,40 @@ else
   fail "по ${OC_URL}/ нет страницы API-only — веб включён или вход недоступен"
 fi
 
-password="${OC_PASSWORD:-$(sed -n 's/^OPENCHAMBER_UI_PASSWORD=//p' /var/lib/ai-native/office/office.env 2>/dev/null | head -n1)}"
-jar="$(mktemp)"; trap 'rm -f "$jar"' EXIT
-code=$(printf '{"password":"not-the-password-0"}' | curl -s -o /dev/null -w '%{http_code}' \
-  -H 'Content-Type: application/json' --data @- "${OC_URL}/auth/session")
-[ "$code" = "401" ] && pass "чужой пароль отклонён" || fail "чужой пароль: ${code}, ждали 401"
-code=$(python3 -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))' "$password" \
-  | curl -s -c "$jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data @- "${OC_URL}/auth/session")
-[ "$code" = "200" ] && pass "вход паролем OpenChamber" || fail "вход паролем: ${code}"
+password_ok=1
+if [ -z "$password" ]; then
+  password_ok=0
+  if [ -r /var/lib/ai-native/office/office.env ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        OPENCHAMBER_UI_PASSWORD=*) password="${line#OPENCHAMBER_UI_PASSWORD=}"; password_ok=1; break ;;
+      esac
+    done < /var/lib/ai-native/office/office.env
+    unset line
+  fi
+  [ -n "$password" ] || password_ok=0
+fi
+umask 077
+jar="$(mktemp)" || jar=""
+if [ -n "$jar" ]; then
+  trap 'rm -f -- "$jar"' EXIT
+  if code=$(printf '%s' '{"password":"not-the-password-0"}' | curl -s -o /dev/null -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data @- "${OC_URL}/auth/session") && [ "$code" = "401" ]; then
+    pass "чужой пароль отклонён"
+  else
+    fail "проверка чужого пароля не удалась"
+  fi
+  if [ "$password_ok" = 1 ] &&
+    code=$(printf '%s' "$password" | python3 -c 'import json,sys; s=sys.stdin.buffer.read().decode("utf-8"); sys.stdout.write(json.dumps({"password": s}, ensure_ascii=True))' 2>/dev/null \
+      | curl -s -c "$jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data @- "${OC_URL}/auth/session") && [ "$code" = "200" ]; then
+    pass "вход паролем OpenChamber"
+  else
+    fail "проверка входа паролем не удалась"
+  fi
+else
+  fail "не удалось создать cookie jar"
+fi
+unset password
 
 # В ядре агентов нет: в глобальном каталоге — пусто, встроенные (build, plan, general) — не в счёт.
 # В ядре агентов нет. OpenChamber сам создаёт служебный build.md с выбранной моделью — его не считаем.
