@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# java … — системная Java. Для plantuml.jar — лимит памяти и профиль безопасности INTERNET:
+# расширение «PlantUML» рисует диаграммы из файлов проекта, локальные !include и приватные адреса ему не нужны.
+for arg in "$@"; do
+  if [ "$arg" = /usr/share/plantuml/plantuml.jar ]; then
+    exec /usr/bin/java -Xmx256m -DPLANTUML_SECURITY_PROFILE=INTERNET "$@"
+  fi
+done
+exec /usr/bin/java "$@"

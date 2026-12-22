@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# plantuml … — просмотр диаграмм PlantUML: рисует .puml в картинку (Java + Graphviz).
+# Примеры: plantuml diagram.puml            → diagram.png рядом с исходником
+#          plantuml -tsvg diagram.puml      → diagram.svg
+#          cat diagram.puml | plantuml -pipe -tsvg > diagram.svg
+#          plantuml -checkonly diagram.puml → только проверка синтаксиса
+# Память Java ограничена: у контейнера офиса предел 2 ГБ.
+exec /usr/bin/java -Xmx256m -Djava.awt.headless=true -Dfile.encoding=UTF-8 \
+  -jar /usr/share/plantuml/plantuml.jar "$@"

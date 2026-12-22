@@ -142,7 +142,10 @@ else
   # OFFICE_BUILD_NETWORK=host — для стенда: внутри контейнера со вложенным Docker сеть сборки идёт через
   # сеть самого контейнера, иначе DNS в сборочном контейнере не работает.
   build_net=(); [ -n "${OFFICE_BUILD_NETWORK:-}" ] && build_net=(--network "${OFFICE_BUILD_NETWORK}")
-  docker build -q "${build_net[@]}" --build-arg OPENCHAMBER_IMAGE="$OPENCHAMBER_IMAGE" -f "${ctx}/platform/office/Dockerfile" \
+  docker build -q "${build_net[@]}" --build-arg OPENCHAMBER_IMAGE="$OPENCHAMBER_IMAGE" \
+    --build-arg PLANTUML_VERSION="$PLANTUML_VERSION" --build-arg PLANTUML_SHA256="$PLANTUML_SHA256" \
+    --build-arg PLANTUML_EXT_REPO="$PLANTUML_EXT_REPO" --build-arg PLANTUML_EXT_REF="$PLANTUML_EXT_REF" \
+    -f "${ctx}/platform/office/Dockerfile" \
     -t "${IMAGE}:${src_sum}" -t "${IMAGE}:latest" "$ctx" >/dev/null || die "образ не собрался"
   ok "образ ${IMAGE}:${src_sum} собран (OpenChamber ${OPENCHAMBER_IMAGE##*:})"
   # Прошлые версии образа офиса: один предыдущий (самый новый) оставляем для отката, более старые удаляем.
@@ -212,6 +215,13 @@ done
 echo
 [ "$code" = 200 ] || die "OpenChamber не ответил за 10 минут: docker logs ${CT}"
 ok "OpenChamber отвечает"
+
+step "Расширение PlantUML"
+# Расширение лежит в образе; ставим его через API OpenChamber под паролем офиса. Повторный запуск ничего не ломает.
+python3 "${REPO_DIR}/platform/office/register-extension.py" --url "http://127.0.0.1:${PORT}" \
+  --password-file "${STATE}/office.env" --id "${PLANTUML_EXT_ID}" --path /opt/office/extensions/plantuml \
+  --caps "${PLANTUML_EXT_CAPS}" \
+  || warn "расширение PlantUML не зарегистрировано — добавьте вручную: Settings → Extensions → Add → /opt/office/extensions/plantuml"
 
 if [ -n "$DOMAIN" ]; then
   step "HTTPS: ${DOMAIN}"
