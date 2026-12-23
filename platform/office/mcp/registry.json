@@ -1,0 +1,347 @@
+{
+  "version": 1,
+  "updated": "2026-12-23",
+  "note": "Реестр публичных MCP-серверов. Подключение — только конфигурацией проекта (office-mcp apply), глобальный конфиг офиса не меняется.",
+  "runtimes": {
+    "uv": {
+      "version": "0.14.0",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+      "member": "uv-x86_64-unknown-linux-gnu/uv"
+    }
+  },
+  "servers": [
+    {
+      "id": "openstack",
+      "name": "OpenStack (MCP-OpenStack-Ops)",
+      "purpose": "CloudCore и другие облака с OpenStack API: чтение и диагностика ресурсов проекта",
+      "host": "office",
+      "upstream": "https://github.com/call518/MCP-OpenStack-Ops",
+      "license": "MIT",
+      "version": "5.2.1",
+      "kind": "uv",
+      "package": "mcp-openstack-ops==5.2.1",
+      "python": "3.12",
+      "entry": "mcp-openstack-ops",
+      "args": [
+        "--type",
+        "stdio"
+      ],
+      "env_file": "openstack.json",
+      "env": {
+        "OS_AUTH_HOST": {
+          "value": "",
+          "secret": false,
+          "description": "хост Keystone, например os-api.rocketcloud.ru"
+        },
+        "OS_AUTH_PORT": {
+          "value": "5000",
+          "secret": false,
+          "description": "порт Keystone; для URL с префиксом пути — «443/identity» (см. README)"
+        },
+        "OS_AUTH_PROTOCOL": {
+          "value": "https",
+          "secret": false,
+          "description": "http или https"
+        },
+        "OS_CACERT": {
+          "value": "/etc/ssl/certs/ca-certificates.crt",
+          "secret": false,
+          "description": "файл CA; без него сервер отключает проверку TLS"
+        },
+        "OS_PROJECT_NAME": {
+          "value": "",
+          "secret": false,
+          "description": "имя проекта"
+        },
+        "OS_USERNAME": {
+          "value": "",
+          "secret": false,
+          "description": "имя пользователя"
+        },
+        "OS_PASSWORD": {
+          "value": "",
+          "secret": true,
+          "description": "пароль пользователя"
+        },
+        "OS_USER_DOMAIN_NAME": {
+          "value": "Default",
+          "secret": false,
+          "description": "домен пользователя"
+        },
+        "OS_PROJECT_DOMAIN_NAME": {
+          "value": "Default",
+          "secret": false,
+          "description": "домен проекта"
+        },
+        "OS_REGION_NAME": {
+          "value": "",
+          "secret": false,
+          "description": "регион"
+        },
+        "OS_INTERFACE": {
+          "value": "public",
+          "secret": false,
+          "description": "интерфейс каталога: public, internal или admin"
+        },
+        "OS_IDENTITY_API_VERSION": {
+          "value": "3",
+          "secret": false,
+          "description": "версия Keystone"
+        },
+        "OS_ENDPOINT_SOURCE": {
+          "value": "catalog",
+          "secret": false,
+          "description": "catalog — адреса служб из каталога Keystone; configured — из хоста и портов"
+        },
+        "ALLOW_MODIFY_OPERATIONS": {
+          "value": "false",
+          "secret": false,
+          "description": "true регистрирует инструменты изменения (set_*)"
+        },
+        "ALLOW_CROSS_PROJECT_READ": {
+          "value": "false",
+          "secret": false,
+          "description": "true разрешает чтение по всем проектам"
+        },
+        "MCP_LOG_LEVEL": {
+          "value": "INFO",
+          "secret": false,
+          "description": "уровень журнала"
+        }
+      },
+      "read_only": "По умолчанию: 72 инструмента чтения; 56 инструментов изменения регистрируются только при ALLOW_MODIFY_OPERATIONS=true.",
+      "coverage": "Nova, Neutron, Cinder, Glance, Keystone, Heat, Octavia, Barbican, квоты и мониторинг.",
+      "gaps": [
+        "Адрес Keystone задаётся хостом и портом, без пути: для облаков с префиксом пути (CloudCore: /identity) порт пишется строкой «443/identity».",
+        "Домен проекта задаётся именем; проекты, у которых известен только идентификатор домена, требуют проверки.",
+        "Без OS_CACERT проверка TLS отключается.",
+        "Регион должен совпадать с регионом каталога: в openrc CloudCore указан eu-west2, в каталоге — ru-central; openstacksdk ищет адрес строго по региону.",
+        "OpenCode 2.6.6 в режиме auto не подключает сервер: он отвечает по протоколу 2026-07-28 и не принимает initialize. В конфигурации проекта задаётся protocol: legacy (проверено; работает и 2026-07-28)."
+      ],
+      "probe": {
+        "call": {
+          "tool": "get_flavors",
+          "arguments": {}
+        },
+        "error": {
+          "tool": "get_instance_by_name",
+          "arguments": {}
+        },
+        "auth_error": {
+          "env": {
+            "OS_PASSWORD": "office-mcp-probe-wrong-password"
+          }
+        },
+        "forbidden": [
+          "^set_"
+        ],
+        "failure_prefixes": [
+          "Error:"
+        ]
+      },
+      "opencode": {
+        "protocol": "legacy"
+      },
+      "verified": {
+        "date": "2026-12-23",
+        "where": "CloudCore, mcptest-vm-01 (Debian 12), OpenCode 2.6.6"
+      }
+    },
+    {
+      "id": "gitea",
+      "name": "Gitea (gitea-mcp, официальный)",
+      "purpose": "Gitea и Forgejo: репозитории, задачи, запросы на слияние, релизы, Actions",
+      "host": "office",
+      "upstream": "https://gitea.com/gitea/gitea-mcp",
+      "license": "MIT",
+      "version": "1.14.0",
+      "kind": "binary",
+      "url": "https://gitea.com/gitea/gitea-mcp/releases/download/v1.14.0/gitea-mcp_Linux_x86_64.tar.gz",
+      "sha256": "38936d2c533e956caa70e986c3698f4923c57bde4c12c5b1aff59e30d3943656",
+      "member": "gitea-mcp",
+      "args": [
+        "-t",
+        "stdio"
+      ],
+      "env_file": "gitea.json",
+      "env": {
+        "GITEA_HOST": {
+          "value": "",
+          "secret": false,
+          "description": "адрес Gitea, например https://gitea.example.com"
+        },
+        "GITEA_ACCESS_TOKEN_FILE": {
+          "value": "{config}/gitea.token",
+          "secret": false,
+          "description": "файл с токеном доступа (0600)"
+        },
+        "GITEA_READONLY": {
+          "value": "true",
+          "secret": false,
+          "description": "true — только инструменты чтения"
+        }
+      },
+      "read_only": "При GITEA_READONLY=true инструменты записи скрываются; область admin включается только явно.",
+      "coverage": "Пользователь, организации, репозитории, файлы, ветки, теги, задачи, запросы на слияние, релизы, Actions, уведомления, поиск.",
+      "gaps": [
+        "Токен — один на сервер: все проекты офиса видят одну учётную запись Gitea.",
+        "Запись включается только снятием GITEA_READONLY; инструменты записи не различают проекты."
+      ],
+      "probe": {
+        "call": {
+          "tool": "get_me",
+          "arguments": {}
+        },
+        "error": {
+          "tool": "repo_read",
+          "arguments": {
+            "method": "get",
+            "owner": "office-mcp-probe",
+            "repo": "net-takogo-repozitoriya"
+          }
+        },
+        "auth_error": {
+          "env": {
+            "GITEA_ACCESS_TOKEN_FILE": "{config}/gitea-probe-wrong.token"
+          },
+          "files": {
+            "{config}/gitea-probe-wrong.token": "office-mcp-probe-wrong-token"
+          }
+        },
+        "forbidden": [
+          "_write$"
+        ]
+      },
+      "secret_files": [
+        "gitea.token"
+      ],
+      "verified": {
+        "date": "2026-12-23",
+        "where": "CloudCore, mcptest-vm-01 (Debian 12), OpenCode 2.6.6"
+      }
+    },
+    {
+      "id": "ssh",
+      "name": "SSH (ssh-mcp)",
+      "purpose": "Linux-стенды и другие серверы по SSH: команды, файлы, сессии",
+      "host": "office",
+      "upstream": "https://github.com/tufantunc/ssh-mcp",
+      "license": "MIT",
+      "version": "2.34.0",
+      "kind": "npm",
+      "package": "ssh-mcp@2.34.0",
+      "bin": "ssh-mcp",
+      "args": [
+        "--config={config}/ssh-mcp.toml"
+      ],
+      "env_file": null,
+      "config_file": "ssh-mcp.toml",
+      "read_only": "Профиль с ролью viewer выполняет только команды из списка чтения; изменяющие команды требуют роли operator или admin.",
+      "coverage": "16 инструментов: подключения, сессии, команды чтения и изменения, SFTP, сигналы, перезагрузка конфигурации.",
+      "gaps": [
+        "Нет управления питанием машины: включение и выключение стенда — через OpenStack MCP или мост харнесса.",
+        "Ключи хостов по умолчанию принимаются при первом подключении (tofu); для стендов задавать strict с закреплённым ключом.",
+        "Файл конфигурации должен быть доступен только владельцу (каталог 0700, файл 0600), иначе сервер не стартует."
+      ],
+      "probe": {
+        "call": {
+          "tool": "read-command",
+          "arguments": {
+            "command": "uname -a"
+          }
+        },
+        "error": {
+          "tool": "read-command",
+          "arguments": {
+            "command": "rm -rf /tmp/office-mcp-probe"
+          }
+        },
+        "auth_error": {
+          "args": [
+            "--config={config}/ssh-mcp-probe-wrong.toml"
+          ]
+        }
+      },
+      "verified": {
+        "date": "2026-12-23",
+        "where": "CloudCore, mcptest-vm-01 (Debian 12), OpenCode 2.6.6"
+      }
+    },
+    {
+      "id": "windows",
+      "name": "Windows (Windows-MCP)",
+      "purpose": "Windows-стенд: экран, ввод, команды, файлы, приложения",
+      "host": "stand",
+      "upstream": "https://github.com/CursorTouch/Windows-MCP",
+      "license": "MIT",
+      "version": "0.9.1",
+      "kind": "uv",
+      "package": "windows-mcp==0.9.1",
+      "python": "3.14",
+      "entry": "windows-mcp",
+      "args": [
+        "serve",
+        "--transport",
+        "streamable-http",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "read_only": "Нет: инструменты управляют рабочим столом и файловой системой стенда.",
+      "coverage": "21 инструмент Windows-MCP внутри Windows 10–11 (Python 3.14+).",
+      "gaps": [
+        "Запускается внутри Windows-стенда, не в офисе; требует интерактивного сеанса и автологина.",
+        "В офисе доступен через мост харнесса infra-stand-windows, который добавляет питание и авто-выключение.",
+        "В этой волне не проверялся: нужен Windows-стенд."
+      ]
+    },
+    {
+      "id": "ios-simulator",
+      "name": "iOS Simulator (ios-simulator-mcp)",
+      "purpose": "Симулятор iOS на macOS-стенде: интерфейс, ввод, снимки, приложения",
+      "host": "stand",
+      "upstream": "https://github.com/joshuayoes/ios-simulator-mcp",
+      "license": "MIT",
+      "version": "2.2.1",
+      "kind": "npm",
+      "package": "ios-simulator-mcp@2.2.1",
+      "bin": "ios-simulator-mcp",
+      "args": [],
+      "read_only": "Нет: инструменты управляют симулятором.",
+      "coverage": "16 инструментов: запуск симулятора, описание интерфейса, нажатия, ввод, свайпы, снимки, запись видео, установка и запуск приложений.",
+      "gaps": [
+        "Работает только на macOS с Xcode и запущенным симулятором.",
+        "В этой волне не проверялся: нужен macOS-стенд."
+      ]
+    },
+    {
+      "id": "mobile",
+      "name": "iOS и Android (mobile-mcp)",
+      "purpose": "Симуляторы, эмуляторы и реальные устройства iOS и Android",
+      "host": "stand",
+      "upstream": "https://github.com/mobile-next/mobile-mcp",
+      "license": "Apache-2.0",
+      "version": "latest",
+      "kind": "npm",
+      "package": "@mobilenext/mobile-mcp@latest",
+      "bin": "mobile-mcp",
+      "args": [],
+      "read_only": "Нет: инструменты управляют устройством.",
+      "coverage": "Один набор инструментов для iOS и Android: список устройств, снимки, элементы экрана, нажатия, ввод, свайпы, запуск приложений.",
+      "gaps": [
+        "Требует adb для Android и Xcode (simctl) для iOS; реальные устройства — по USB.",
+        "Версия не закреплена: в реестре указан latest.",
+        "В этой волне не проверялся: нужны стенды Android и macOS."
+      ]
+    }
+  ],
+  "platform_gaps": [
+    {
+      "platform": "macOS-стенд",
+      "gap": "Публичного MCP-сервера для управления macOS-стендом (экран, ввод, питание) среди кандидатов нет.",
+      "coverage": "Собственный мост харнесса infra-stand-macos: OpenStack, SSH и VNC."
+    }
+  ]
+}

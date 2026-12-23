@@ -60,6 +60,44 @@ sudo ./install.sh --domain opencode.example.com
 
 Повторный `/office-hire` обновляет файлы харнесса (список — в `.opencode/harness.lock`), чужие файлы проекта не трогает.
 
+## MCP-серверы
+
+Публичные MCP-серверы для проектов офиса перечислены в реестре `platform/office/mcp/registry.json`;
+управляет ими `office-mcp` (в образе офиса — `/opt/office/bin/office-mcp`).
+
+| Сервер | Где работает | Версия | Что покрывает | Проверка |
+|---|---|---|---|---|
+| `openstack` — MCP-OpenStack-Ops (MIT) | офис | 5.2.1 | CloudCore и другие облака с OpenStack API: 72 инструмента чтения | проверен 2026-12-23 |
+| `gitea` — gitea-mcp (MIT) | офис | 1.14.0 | Gitea и Forgejo: 28 инструментов чтения | проверен 2026-12-23 |
+| `ssh` — ssh-mcp (MIT) | офис | 2.34.0 | Linux-стенды по SSH: 16 инструментов | проверен 2026-12-23 |
+| `windows` — Windows-MCP (MIT) | Windows-стенд | 0.9.1 | экран, ввод, команды, файлы, приложения | не проверялся |
+| `ios-simulator` — ios-simulator-mcp (MIT) | macOS-стенд | 2.2.1 | симулятор iOS | не проверялся |
+| `mobile` — mobile-mcp (Apache-2.0) | стенды Android и macOS | latest | iOS и Android: симуляторы, эмуляторы, устройства | не проверялся |
+
+macOS-стенд: публичного MCP-сервера для управления стендом среди кандидатов нет; покрытие — собственный мост
+харнесса `infra-stand-macos`. Пробелы каждого сервера перечислены в реестре (`office-mcp show <id>`).
+
+Правила:
+
+- глобальный конфиг OpenCode не меняется: `office-mcp apply` пишет только в `<проект>/opencode.json`;
+- секреты лежат в `~/.config/office-mcp` (каталог 0700, файлы 0600) и в конфигурацию проекта не попадают;
+- при старте офиса ничего не устанавливается и не подключается: сервер ставится явно — `office-mcp install <id>`.
+
+Порядок подключения к проекту:
+
+```bash
+office-mcp show openstack                 # назначение, покрытие, пробелы
+office-mcp install openstack              #среда выполнения в ~/.local/share/office-mcp
+office-mcp configure openstack            # шаблон файла окружения и файлов секретов
+office-mcp verify openstack               # запуск, авторизация, инструменты, операция, ошибка, переподключение
+office-mcp apply openstack --project /data/projects/<имя>
+```
+
+CloudCore: `OS_AUTH_HOST=os-api.rocketcloud.ru`, `OS_AUTH_PORT=443/identity`, `OS_AUTH_PROTOCOL=https`,
+`OS_ENDPOINT_SOURCE=catalog`, `OS_REGION_NAME` — регион из каталога (`ru-central`).
+
+Проверка на стенде: `tests/mcp/README.md`.
+
 ## Проверка
 
 ```bash

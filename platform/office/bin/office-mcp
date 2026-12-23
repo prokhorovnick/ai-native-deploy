@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""office-mcp — публичные MCP-серверы офиса: список, установка, настройка, подключение к проекту, проверка.
+
+Запуск:
+    office-mcp list                      реестр серверов
+    office-mcp show <id>                 карточка сервера: назначение, покрытие, пробелы
+    office-mcp install <id>              установить сервер в ~/.local/share/office-mcp
+    office-mcp configure <id>            создать шаблон файла окружения и файлов секретов
+    office-mcp apply <id> --project DIR  подключить сервер в DIR/opencode.json
+    office-mcp launch <id>               запустить сервер (это делает OpenCode)
+    office-mcp verify <id>               проверить: запуск, авторизация, инструменты, операция, ошибка, переподключение
+
+Правила:
+  * глобальный конфиг OpenCode не меняется: apply пишет только в <проект>/opencode.json;
+  * секреты лежат в ~/.config/office-mcp (каталог 0700, файлы 0600) и в конфигурацию проекта не попадают;
+  * сервер запускается через `office-mcp launch <id>`: команда подставляет переменные из файла окружения.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "mcp"))
+
+import probe  # noqa: E402
+
+HOME = Path.home()
+ROOT = Path(os.environ.get("OFFICE_MCP_HOME", HOME / ".local" / "share" / "office-mcp"))
+CONFIG = Path(os.environ.get("OFFICE_MCP_CONFIG", HOME / ".config" / "office-mcp"))
+GLOBAL_CONFIG_DIR = HOME / ".config" / "opencode"
+
+
+def die(message: str) -> None:
+    print(f"office-mcp: {message}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def load_registry() -> dict:
+    path = HERE.parent / "mcp" / "registry.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        die(f"не читается реестр {path}: {error}")
+
+
+def server_by_id(registry: dict, server_id: str) -> dict:
+    for server in registry["servers"]:
+        if server["id"] == server_id:
+            return server
+    die(f"в реестре нет сервера «{server_id}»; список: office-mcp list")
+
+
+def expand(value: str) -> str:
+    return value.replace("{config}", str(CONFIG))
+
+
+def ensure_private(path: Path, is_dir: bool = False) -> None:
+    """Каталог 0700, файл 0600."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if is_dir:
+        path.mkdir(exist_ok=True)
+        path.chmod(0o700)
+    else:
+        if not path.exists():
+            path.touch()
+        path.chmod(0o600)
+
+
+def uv_env() -> dict:
+    env = os.environ.copy()
+    env.update({
+        "UV_TOOL_DIR": str(ROOT / "uv" / "tools"),
+        "UV_PYTHON_INSTALL_DIR": str(ROOT / "uv" / "python"),
+        "UV_CACHE_DIR": str(ROOT / "uv" / "cache"),
+        "UV_NO_CONFIG": "1",
+    })
+    return env
+
+
+def download(url: str, sha256: str, dest: Path) -> Path:
+    """Скачать файл, сверить SHA-256 и положить по назначению."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "download"
+        print(f"  загрузка {url}")
+        urllib.request.urlretrieve(url, archive)
+        digest = hashlib.sha256()
+        with archive.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != sha256:
+            die(f"SHA-256 не совпал для {url}: {digest.hexdigest()}")
+        shutil.copy2(archive, dest)
+    return dest
+
+
+def extract_member(archive: Path, member: str, dest: Path) -> Path:
+    """Достать один файл из tar-архива в заданный путь (без извлечения остального)."""
+    with tarfile.open(archive) as tar:
+        info = tar.getmember(member)
+        if not info.isfile():
+            die(f"в архиве {archive} элемент {member} не является файлом")
+        source = tar.extractfile(info)
+        if source is None:
+            die(f"в архиве {archive} не читается элемент {member}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with source, dest.open("wb") as target:
+            shutil.copyfileobj(source, target)
+    dest.chmod(0o755)
+    return dest
+
+
+def install_uv(registry: dict) -> Path:
+    runtime = registry["runtimes"]["uv"]
+    binary = ROOT / "uv" / "uv"
+    if not binary.exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = download(runtime["url"], runtime["sha256"], Path(tmp) / "uv.tar.gz")
+            extract_member(archive, runtime["member"], binary)
+    return binary
+
+
+def install(server: dict, registry: dict) -> None:
+    kind = server["kind"]
+    print(f"office-mcp: установка «{server['id']}» ({server['name']}, версия {server['version']})")
+    if kind == "uv":
+        uv = install_uv(registry)
+        subprocess.run([str(uv), "tool", "install", "--python", server["python"], server["package"]],
+                       check=True, env=uv_env())
+    elif kind == "npm":
+        prefix = ROOT / "npm"
+        prefix.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["npm", "install", "--prefix", str(prefix), "--no-audit", "--no-fund", server["package"]],
+                       check=True)
+    elif kind == "binary":
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = download(server["url"], server["sha256"], Path(tmp) / "archive.tar.gz")
+            extract_member(archive, server["member"], ROOT / "bin" / server["member"])
+    else:
+        die(f"неизвестный вид установки: {kind}")
+    print(f"office-mcp: «{server['id']}» установлен в {ROOT}")
+
+
+def command_for(server: dict) -> list[str]:
+    kind = server["kind"]
+    args = [expand(argument) for argument in server.get("args") or []]
+    if kind == "uv":
+        matches = sorted((ROOT / "uv" / "tools").glob(f"*/bin/{server['entry']}"))
+        if not matches:
+            die(f"«{server['id']}» не установлен: office-mcp install {server['id']}")
+        return [str(matches[0]), *args]
+    if kind == "npm":
+        binary = ROOT / "npm" / "node_modules" / ".bin" / server["bin"]
+        if not binary.exists():
+            die(f"«{server['id']}» не установлен: office-mcp install {server['id']}")
+        return [str(binary), *args]
+    if kind == "binary":
+        binary = ROOT / "bin" / server["member"]
+        if not binary.exists():
+            die(f"«{server['id']}» не установлен: office-mcp install {server['id']}")
+        return [str(binary), *args]
+    die(f"неизвестный вид сервера: {kind}")
+
+
+def env_for(server: dict, overrides: dict | None = None) -> dict:
+    env = os.environ.copy()
+    name = server.get("env_file")
+    if name:
+        path = CONFIG / name
+        if not path.exists():
+            die(f"нет файла окружения {path}: office-mcp configure {server['id']}")
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if mode & 0o077:
+            die(f"файл окружения {path} доступен не только владельцу (права {oct(mode)}); нужно 0600")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        env.update({key: expand(str(value)) for key, value in data.items()})
+    for key, value in (overrides or {}).items():
+        env[key] = expand(str(value))
+    return env
+
+
+def configure(server: dict) -> None:
+    ensure_private(CONFIG, is_dir=True)
+    name = server.get("env_file")
+    if name:
+        path = CONFIG / name
+        if not path.exists():
+            template = {key: expand(str(item.get("value", ""))) for key, item in server["env"].items()}
+            path.write_text(json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        ensure_private(path)
+        print(f"office-mcp: файл окружения {path} (0600)")
+        for key, item in server["env"].items():
+            mark = "секрет" if item.get("secret") else "значение"
+            print(f"  {key} [{mark}] — {item.get('description', '')}")
+    for secret in server.get("secret_files") or []:
+        path = CONFIG / secret
+        ensure_private(path)
+        print(f"office-mcp: файл секрета {path} (0600) — заполнить значением")
+    if server.get("config_file"):
+        print(f"office-mcp: конфигурация сервера — {CONFIG / server['config_file']} (0600); "
+              f"шаблон: office-mcp show {server['id']}")
+    if not name and not server.get("secret_files") and not server.get("config_file"):
+        print(f"office-mcp: «{server['id']}» не требует файлов в {CONFIG}")
+
+
+def fragment(server: dict) -> dict:
+    item = {
+        "enabled": True,
+        "type": "local",
+        "command": [sys.executable, str(Path(__file__).resolve()), "launch", server["id"]],
+    }
+    # Параметры подключения OpenCode (например, protocol) берутся из реестра.
+    item.update(server.get("opencode") or {})
+    return item
+
+
+def apply(server: dict, project: str, allow_global: bool) -> None:
+    if server.get("host") != "office":
+        die(f"«{server['id']}» работает не в офисе ({server.get('host')}); в конфигурацию проекта не подключается")
+    target = (Path(project).resolve() / "opencode.json")
+    if target.is_relative_to(GLOBAL_CONFIG_DIR.resolve()) and not allow_global:
+        die("это глобальный конфиг офиса; office-mcp меняет только конфигурацию проекта")
+    data: dict = {}
+    if target.exists():
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            print(f"office-mcp: {target} не разбирается как JSON ({error}); добавьте блок вручную:", file=sys.stderr)
+            print(json.dumps({"mcp": {"servers": {server["id"]: fragment(server)}}}, ensure_ascii=False, indent=2))
+            raise SystemExit(2) from error
+    data.setdefault("mcp", {}).setdefault("servers", {})[server["id"]] = fragment(server)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    print(f"office-mcp: «{server['id']}» подключён в {target}")
+
+
+def launch(server: dict) -> None:
+    command = command_for(server)
+    os.execvpe(command[0], command, env_for(server))
+
+
+def verify(server: dict) -> int:
+    scenario = server.get("probe")
+    if not scenario:
+        die(f"для «{server['id']}» нет сценария проверки: сервер работает на стенде, а не в офисе")
+    command = command_for(server)
+    env = env_for(server)
+    auth = scenario.get("auth_error") or {}
+    for path, content in (auth.get("files") or {}).items():
+        target = Path(expand(path))
+        ensure_private(target)
+        target.write_text(content, encoding="utf-8")
+    auth_env = env_for(server, auth["env"]) if auth.get("env") else None
+    auth_command = [command[0], *[expand(argument) for argument in auth["args"]]] if auth.get("args") else None
+    result = probe.verify(command, env, scenario, auth_command, auth_env)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["ok"] else 1
+
+
+def show(server: dict) -> None:
+    print(f"{server['id']} — {server['name']}")
+    print(f"  назначение: {server['purpose']}")
+    print(f"  где работает: {'офис' if server.get('host') == 'office' else 'стенд'}")
+    print(f"  upstream: {server['upstream']} ({server['license']}), версия {server['version']}")
+    print(f"  режим чтения: {server.get('read_only', '—')}")
+    print(f"  покрытие: {server.get('coverage', '—')}")
+    for gap in server.get("gaps") or []:
+        print(f"  пробел: {gap}")
+    verified = server.get("verified")
+    print(f"  проверка: {verified['where'] + ', ' + verified['date'] if verified else 'не проверялся'}")
+    if server.get("host") == "office":
+        print(f"  подключить к проекту: office-mcp apply {server['id']} --project <каталог проекта>")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("list")
+    for name in ("show", "install", "configure", "launch", "verify"):
+        sub.add_parser(name).add_argument("id")
+    apply_parser = sub.add_parser("apply")
+    apply_parser.add_argument("id")
+    apply_parser.add_argument("--project", default=".")
+    apply_parser.add_argument("--allow-global", action="store_true")
+    args = parser.parse_args()
+
+    registry = load_registry()
+    if args.command == "list":
+        print(f"{'id':<14}{'где':<8}{'версия':<10}{'проверка':<12}название")
+        for server in registry["servers"]:
+            where = "офис" if server.get("host") == "office" else "стенд"
+            status = "проверен" if server.get("verified") else "не проверен"
+            print(f"{server['id']:<14}{where:<8}{server['version']:<10}{status:<12}{server['name']}")
+        for gap in registry.get("platform_gaps") or []:
+            print(f"пробел платформы: {gap['platform']} — {gap['gap']} Покрытие: {gap['coverage']}")
+        return 0
+    server = server_by_id(registry, args.id)
+    if args.command == "show":
+        show(server)
+    elif args.command == "install":
+        install(server, registry)
+    elif args.command == "configure":
+        configure(server)
+    elif args.command == "apply":
+        apply(server, args.project, args.allow_global)
+    elif args.command == "launch":
+        launch(server)
+    elif args.command == "verify":
+        return verify(server)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

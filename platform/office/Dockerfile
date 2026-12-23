@@ -35,9 +35,12 @@ RUN git init -q /opt/office/extensions/plantuml \
 
 COPY platform/office/entrypoint.sh platform/office/start.sh /opt/office/files/
 COPY platform/office/commands/office-hire.md /opt/office/files/commands/office-hire.md
-COPY platform/office/bin/as-role platform/office/bin/host platform/office/bin/office-hire platform/office/bin/plantuml platform/office/bin/java /opt/office/bin/
+COPY platform/office/bin/as-role platform/office/bin/host platform/office/bin/office-hire platform/office/bin/office-mcp platform/office/bin/plantuml platform/office/bin/java /opt/office/bin/
+# Реестр публичных MCP-серверов и клиент проверки. Ничего не устанавливается и не подключается само.
+COPY platform/office/mcp/registry.json platform/office/mcp/probe.py /opt/office/mcp/
 RUN chmod 755 /opt/office/files/entrypoint.sh /opt/office/files/start.sh \
- && chmod 755 /opt/office/bin/as-role /opt/office/bin/host /opt/office/bin/office-hire /opt/office/bin/plantuml /opt/office/bin/java
+ && chmod 755 /opt/office/bin/as-role /opt/office/bin/host /opt/office/bin/office-hire /opt/office/bin/office-mcp /opt/office/bin/plantuml /opt/office/bin/java \
+ && chmod 644 /opt/office/mcp/registry.json /opt/office/mcp/probe.py
 
 ENV PATH=/opt/office/bin:/home/openchamber/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     OPENCHAMBER_API_ONLY=true \
