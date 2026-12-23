@@ -210,7 +210,9 @@ def configure(server: dict) -> None:
     if server.get("config_file"):
         print(f"office-mcp: конфигурация сервера — {CONFIG / server['config_file']} (0600); "
               f"шаблон: office-mcp show {server['id']}")
-    if not name and not server.get("secret_files") and not server.get("config_file"):
+    if (server.get("http") or {}).get("token_file"):
+        print(f"office-mcp: файл токена {expand(server['http']['token_file'])} (0600) — заполнить ключом доступа MCP")
+    if not name and not server.get("secret_files") and not server.get("config_file") and not server.get("http"):
         print(f"office-mcp: «{server['id']}» не требует файлов в {CONFIG}")
 
 
@@ -252,10 +254,24 @@ def launch(server: dict) -> None:
     os.execvpe(command[0], command, env_for(server))
 
 
-def verify(server: dict) -> int:
+def verify(server: dict, url: str | None = None) -> int:
     scenario = server.get("probe")
     if not scenario:
-        die(f"для «{server['id']}» нет сценария проверки: сервер работает на стенде, а не в офисе")
+        die(f"для «{server['id']}» нет сценария проверки")
+    http = server.get("http")
+    if http:
+        # Сервер уже запущен на стенде и слушает streamable-http: проверяем его по сети.
+        token = ""
+        if http.get("token_file"):
+            path = Path(expand(http["token_file"]))
+            if not path.exists():
+                die(f"нет файла токена {path}: office-mcp configure {server['id']}")
+            token = path.read_text(encoding="utf-8").strip()
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        auth_headers = {"Authorization": "Bearer office-mcp-probe-wrong-token"} if token else None
+        result = probe.verify_http(expand(url or http["url"]), headers, scenario, auth_headers)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
     command = command_for(server)
     env = env_for(server)
     auth = scenario.get("auth_error") or {}
@@ -279,6 +295,8 @@ def show(server: dict) -> None:
     print(f"  покрытие: {server.get('coverage', '—')}")
     for gap in server.get("gaps") or []:
         print(f"  пробел: {gap}")
+    if server.get("http"):
+        print(f"  адрес на стенде: {server['http']['url']}")
     verified = server.get("verified")
     print(f"  проверка: {verified['where'] + ', ' + verified['date'] if verified else 'не проверялся'}")
     if server.get("host") == "office":
@@ -291,6 +309,7 @@ def main() -> int:
     sub.add_parser("list")
     for name in ("show", "install", "configure", "launch", "verify"):
         sub.add_parser(name).add_argument("id")
+    sub.choices["verify"].add_argument("--url", default=None, help="адрес streamable-http вместо адреса из реестра")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("id")
     apply_parser.add_argument("--project", default=".")
@@ -319,7 +338,7 @@ def main() -> int:
     elif args.command == "launch":
         launch(server)
     elif args.command == "verify":
-        return verify(server)
+        return verify(server, args.url)
     return 0
 
 

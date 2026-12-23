@@ -294,8 +294,29 @@
       "gaps": [
         "Запускается внутри Windows-стенда, не в офисе; требует интерактивного сеанса и автологина.",
         "В офисе доступен через мост харнесса infra-stand-windows, который добавляет питание и авто-выключение.",
-        "В этой волне не проверялся: нужен Windows-стенд."
-      ]
+        "Сервер запускается на стенде провижионингом (задача `windows-mcp-server`, порт 8000, ключ из `C:\\OEM\\provision.json`); `office-mcp verify windows` проверяет его по streamable-http.",
+        "Режима только чтения нет: инструменты управляют рабочим столом и файловой системой стенда."
+      ],
+      "http": {
+        "url": "http://127.0.0.1:8000/mcp",
+        "token_file": "{config}/windows.token"
+      },
+      "probe": {
+        "call": {
+          "tool": "PowerShell",
+          "arguments": {
+            "command": "Get-Date"
+          }
+        },
+        "error": {
+          "tool": "PowerShell",
+          "arguments": {}
+        }
+      },
+      "verified": {
+        "date": "2026-12-23",
+        "where": "CloudCore, стенд aidi-vm-windows (Windows 11 IoT LTSC Evaluation), Windows-MCP 0.9.1"
+      }
     },
     {
       "id": "ios-simulator",

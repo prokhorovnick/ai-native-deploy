@@ -13,6 +13,8 @@ import re
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 
 PROTOCOL = "2025-06-18"
 CLIENT = {"name": "office-mcp-probe", "version": "1"}
@@ -105,6 +107,67 @@ class Stdio:
                 self.proc.kill()
 
 
+class Http:
+    """Транспорт streamable-http: JSON-RPC по POST, ответ — JSON или поток SSE."""
+
+    def __init__(self, url: str, headers: dict | None = None) -> None:
+        self.url = url
+        self.headers = dict(headers or {})
+        self.session_id: str | None = None
+        self._id = 0
+
+    def _post(self, message: dict, timeout: float) -> dict | None:
+        headers = {**self.headers, "Content-Type": "application/json",
+                   "Accept": "application/json, text/event-stream"}
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        request = urllib.request.Request(self.url, data=json.dumps(message).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            session = response.headers.get("Mcp-Session-Id")
+            if session:
+                self.session_id = session
+            raw = response.read().decode(errors="replace").strip()
+        if raw.startswith("event:") or raw.startswith("data:"):
+            for line in raw.splitlines():
+                if line.startswith("data:"):
+                    try:
+                        return json.loads(line[5:].strip())
+                    except json.JSONDecodeError:
+                        continue
+            return None
+        try:
+            return json.loads(raw) if raw else None
+        except json.JSONDecodeError:
+            return None
+
+    def request(self, method: str, params: dict | None = None, timeout: float = 60.0) -> dict:
+        self._id += 1
+        ident = self._id
+        try:
+            message = self._post({"jsonrpc": "2.0", "id": ident, "method": method, "params": params or {}}, timeout)
+        except urllib.error.HTTPError as error:
+            raise ServerError(f"{method}: HTTP {error.code} {error.reason}") from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise ServerError(f"{method}: транспорт недоступен ({error})") from error
+        if message is None:
+            raise ServerError(f"{method}: пустой ответ")
+        if "error" in message:
+            raise ServerError(f"{method}: {json.dumps(message['error'], ensure_ascii=False)[:300]}")
+        return message.get("result") or {}
+
+    def notify(self, method: str, params: dict | None = None) -> None:
+        try:
+            self._post({"jsonrpc": "2.0", "method": method, "params": params or {}}, 30.0)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass  # уведомление не требует ответа
+
+    def tail(self, lines: int = 5) -> str:
+        return "транспорт streamable-http"
+
+    def close(self) -> None:
+        return
+
+
 def text_of(result: dict) -> str:
     """Текст результата вызова: части content типа text."""
     parts = []
@@ -126,13 +189,12 @@ def is_failure(result: dict, prefixes: list[str] | None = None) -> bool:
     return any(text.startswith(prefix) for prefix in prefixes or [])
 
 
-def session(command: list[str], env: dict | None, call: dict | None,
+def session(server, call: dict | None,
             init_timeout: float = 120.0, call_timeout: float = 60.0,
             failure_prefixes: list[str] | None = None) -> tuple[list[dict], list[str]]:
-    """Один сеанс: initialize → tools/list → вызов инструмента."""
+    """Один сеанс: initialize → tools/list → вызов инструмента. `server` — Stdio или Http."""
     steps: list[dict] = []
     names: list[str] = []
-    server = Stdio(command, env)
     try:
         started = time.time()
         info = server.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT},
@@ -157,28 +219,42 @@ def session(command: list[str], env: dict | None, call: dict | None,
     return steps, names
 
 
-def verify(command: list[str], env: dict | None, probe: dict,
-           auth_command: list[str] | None = None, auth_env: dict | None = None) -> dict:
+def verify_client(make_client, make_auth_client, probe: dict) -> dict:
     """Полная проверка: рабочий сеанс, ошибка по существу, ошибка авторизации, повторное подключение."""
     steps: list[dict] = []
     prefixes = probe.get("failure_prefixes") or []
-    first, names = session(command, env, probe.get("call"), failure_prefixes=prefixes)
+    first, names = session(make_client(), probe.get("call"), failure_prefixes=prefixes)
     steps += [{"phase": "запуск, авторизация, список инструментов, операция", **item} for item in first]
     forbidden = [pattern for pattern in probe.get("forbidden") or [] if any(re.search(pattern, name) for name in names)]
     steps.append({"phase": "запуск, авторизация, список инструментов, операция", "step": "запрещённые инструменты",
                   "ok": not forbidden, "detail": f"найдены: {forbidden}" if forbidden else "не найдены"})
     if probe.get("error"):
-        error_steps, _ = session(command, env, probe["error"], failure_prefixes=prefixes)
+        error_steps, _ = session(make_client(), probe["error"], failure_prefixes=prefixes)
         failed = [item for item in error_steps if not item["ok"] or item.get("is_error")]
         steps.append({"phase": "обработка ошибки", "step": f"вызов {probe['error']['tool']} с неверными данными",
                       "ok": bool(failed), "detail": (failed[-1]["detail"] if failed else "ошибки не было")[:400]})
-    if auth_command or auth_env:
-        auth_steps, _ = session(auth_command or command, auth_env or env, probe.get("call"), failure_prefixes=prefixes)
+    if make_auth_client is not None:
+        auth_steps, _ = session(make_auth_client(), probe.get("call"), failure_prefixes=prefixes)
         failed = [item for item in auth_steps if not item["ok"] or item.get("is_error")]
         steps.append({"phase": "ошибка авторизации", "step": "сеанс с неверными учётными данными",
                       "ok": bool(failed), "detail": (failed[-1]["detail"] if failed else "отказа не было")[:400]})
-    again, again_names = session(command, env, probe.get("call"), failure_prefixes=prefixes)
+    again, again_names = session(make_client(), probe.get("call"), failure_prefixes=prefixes)
     steps += [{"phase": "повторное подключение", **item} for item in again]
     steps.append({"phase": "повторное подключение", "step": "тот же список инструментов",
                   "ok": again_names == names, "detail": f"совпал: {again_names == names}"})
     return {"ok": all(item["ok"] for item in steps), "tools": names, "steps": steps}
+
+
+def verify(command: list[str], env: dict | None, probe: dict,
+           auth_command: list[str] | None = None, auth_env: dict | None = None) -> dict:
+    """Проверка сервера по stdio."""
+    return verify_client(lambda: Stdio(command, env),
+                         (lambda: Stdio(auth_command or command, auth_env or env)) if (auth_command or auth_env) else None,
+                         probe)
+
+
+def verify_http(url: str, headers: dict | None, probe: dict, auth_headers: dict | None = None) -> dict:
+    """Проверка сервера по streamable-http. `auth_headers` — заголовки сеанса с неверными учётными данными."""
+    return verify_client(lambda: Http(url, headers),
+                         (lambda: Http(url, auth_headers if auth_headers is not None else {})) if auth_headers is not None else None,
+                         probe)
