@@ -11,6 +11,7 @@ CT=ai-native-office
 IMAGE=ai-native/office
 STATE=/var/lib/ai-native/office
 MEMORY=""
+SWAP=2g
 DOMAIN=""
 PORT=3000
 PASSWORD_FILE=""
@@ -22,7 +23,10 @@ usage() {
   --password-file <файл>   пароль OpenChamber из файла (первая строка); без флага — спросит
   --domain <имя>           HTTPS на домене (A-запись на этот сервер, порты 80 и 443): Caddy + Let's Encrypt;
                            порт OpenChamber тогда открыт только локально
-  --memory <объём>         предел памяти офиса (по умолчанию 2g; на сервере меньше 2,6 ГБ — ОЗУ минус 512 МБ)
+  --memory <объём>         предел памяти офиса (по умолчанию 3g на сервере от 3,6 ГБ ОЗУ,
+                           2g от 2,6 ГБ, иначе ОЗУ минус 512 МБ)
+  --swap <объём>           предел подкачки офиса (по умолчанию 2g; 0 — без подкачки);
+                           если на сервере подкачки меньше, установщик включает файл /swapfile
   --port <порт>            порт OpenChamber на сервере (по умолчанию 3000)
   --non-interactive        ничего не спрашивать
   -h, --help               эта справка
@@ -34,6 +38,7 @@ while [ $# -gt 0 ]; do
     --password-file) PASSWORD_FILE="$2"; shift 2 ;;
     --domain) DOMAIN="$2"; shift 2 ;;
     --memory) MEMORY="$2"; shift 2 ;;
+    --swap) SWAP="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --non-interactive) INTERACTIVE=0; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -45,6 +50,87 @@ step() { printf '\n== %s\n' "$*"; }
 ok()   { printf '  ✓ %s\n' "$*"; }
 warn() { printf '  ! %s\n' "$*" >&2; }
 die()  { printf '  ✗ %s\n' "$*" >&2; exit 1; }
+
+# Объём памяти в мегабайты: 3g → 3072, 2048m → 2048, 512 → 512.
+to_mb() {
+  local v="${1:-}" n u
+  [[ "$v" =~ ^([0-9]+)([kmgKMG]?)$ ]] || return 1
+  n="${BASH_REMATCH[1]}"
+  u="${BASH_REMATCH[2],,}"
+  case "$u" in
+    g) printf '%s' "$(( n * 1024 ))" ;;
+    k) printf '%s' "$(( n / 1024 ))" ;;
+    *) printf '%s' "$n" ;;
+  esac
+}
+
+# Память контейнера по умолчанию, МБ: от 3,6 ГБ ОЗУ — 3 ГБ, от 2,6 ГБ — 2 ГБ, иначе ОЗУ минус 512 МБ.
+default_memory_mb() {
+  local mem_mb="$1"
+  if [ "$mem_mb" -ge 3600 ]; then printf '%s' 3072
+  elif [ "$mem_mb" -ge 2600 ]; then printf '%s' 2048
+  else printf '%s' "$(( mem_mb - 512 ))"
+  fi
+}
+
+# Активная подкачка сервера, МБ.
+server_swap_mb() {
+  awk '/^SwapTotal:/ {print int($2/1024); f=1} END {if (!f) print 0}' /proc/meminfo 2>/dev/null || printf '%s' 0
+}
+
+# Включён ли этот файл подкачки.
+swap_is_on() {
+  [ -r /proc/swaps ] || return 1
+  awk -v p="$1" 'NR>1 && $1==p {f=1} END {exit !f}' /proc/swaps
+}
+
+# Подкачка сервера: контейнеру нужен свой swap, а на сервере его может не быть. Включаем /swapfile
+# нужного размера; нехватка прав или запрет swapon — предупреждение, установка продолжается.
+ensure_swap() {
+  local need_mb="$1" have_mb deficit path="/swapfile" file_mb size_mb
+  have_mb="$(server_swap_mb)"
+  if [ "$need_mb" -le 0 ]; then
+    ok "подкачка контейнера не запрошена"
+    return 0
+  fi
+  if [ "$have_mb" -ge "$need_mb" ]; then
+    ok "подкачка сервера: ${have_mb} МБ (нужно ${need_mb} МБ) — хватает"
+    return 0
+  fi
+  deficit=$(( need_mb - have_mb ))
+  if [ -e "$path" ] && swap_is_on "$path"; then
+    # Включённую подкачку не уменьшаем и не отключаем: недостающее место добираем отдельным файлом.
+    path="/swapfile-extra"
+    while [ -e "$path" ] && swap_is_on "$path"; do path="${path}-2"; done
+  fi
+  file_mb=0
+  if [ -e "$path" ]; then
+    file_mb=$(( $(stat -c %s "$path" 2>/dev/null || printf '0') / 1048576 ))
+    if [ "$file_mb" -lt "$deficit" ]; then rm -f "$path" || true; file_mb=0; fi
+  fi
+  size_mb="$deficit"
+  if [ "$file_mb" -gt "$size_mb" ]; then size_mb="$file_mb"; fi
+  if [ "$file_mb" -eq 0 ]; then
+    fallocate -l "${size_mb}M" "$path" 2>/dev/null \
+      || dd if=/dev/zero of="$path" bs=1M count="$size_mb" status=none 2>/dev/null \
+      || { warn "не удалось создать файл подкачки ${path}"; return 0; }
+  fi
+  # Готовый файл тоже готовим заново: он не включён (включённый не трогаем), значит mkswap ему не вредит.
+  chmod 600 "$path" 2>/dev/null || warn "не удалось выставить права 600 на ${path}"
+  mkswap "$path" >/dev/null 2>&1 || { warn "не удалось подготовить подкачку ${path} (mkswap)"; rm -f "$path"; return 0; }
+  if swap_is_on "$path"; then
+    ok "подкачка ${path} уже включена"
+  elif swapon "$path" 2>/dev/null; then
+    ok "подкачка ${path} включена (${size_mb} МБ)"
+  else
+    warn "не удалось включить подкачку ${path} (swapon) — подкачка контейнера работать не будет"
+    rm -f "$path" || true
+    return 0
+  fi
+  grep -q "^${path}[[:space:]]" /etc/fstab 2>/dev/null \
+    || printf '%s none swap sw 0 0\n' "$path" >> /etc/fstab 2>/dev/null \
+    || warn "не удалось дописать ${path} в /etc/fstab — после перезагрузки подкачка не включится"
+}
 
 set -a; . "${REPO_DIR}/platform/versions.env"; set +a
 
@@ -61,8 +147,12 @@ need_gb=15; docker image inspect "${IMAGE}:latest" >/dev/null 2>&1 && need_gb=5
 ok "${PRETTY_NAME}, $(uname -m), ${mem_mb} МБ ОЗУ, свободно ${disk_gb} ГБ"
 install -d -m 700 "$STATE"
 if [ -z "$MEMORY" ]; then
-  if [ "$mem_mb" -ge 2600 ]; then MEMORY=2g; else MEMORY="$((mem_mb - 512))m"; fi
+  MEMORY="$(default_memory_mb "$mem_mb")m"
 fi
+memory_mb="$(to_mb "$MEMORY")" || die "неверный объём памяти: ${MEMORY} (пример: 3g, 2048m)"
+[ "$memory_mb" -gt 0 ] || die "память должна быть больше нуля: ${MEMORY}"
+# Подкачка контейнера: по умолчанию 2 ГБ, 0 — без подкачки.
+swap_mb="$(to_mb "$SWAP")" || die "неверный объём подкачки: ${SWAP} (пример: 2g, 2048m)"
 # Домен запоминается: повторный запуск без --domain оставляет прежний.
 if [ -n "$DOMAIN" ]; then
   [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || die "домен неверного вида: ${DOMAIN}"
@@ -163,6 +253,9 @@ systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable --now office-maintenance.timer >/dev/null 2>&1 || true
 ok "таймер office-maintenance.timer: уборка раз в час, если диск занят больше 80%"
 
+step "Подкачка сервера"
+ensure_swap "$swap_mb"
+
 step "Офис"
 docker volume create ai-native-office-data >/dev/null
 docker volume create ai-native-office-run >/dev/null
@@ -172,11 +265,11 @@ docker run --rm -i --entrypoint sh -v ai-native-office-run:/r "${IMAGE}:${src_su
   < "${STATE}/meta_ed25519"
 docker run --rm -i --entrypoint sh -v ai-native-office-run:/r "${IMAGE}:${src_sum}" -c '
   cat > /r/meta/id_ed25519.pub && chown 1000:1000 /r/meta/id_ed25519.pub' < "${STATE}/meta_ed25519.pub"
-# Контейнер пересоздаётся, если сменились образ, память, порт или пароль (тома с данными остаются).
+# Контейнер пересоздаётся, если сменились образ, память, подкачка, порт или пароль (тома с данными остаются).
 # Порт OpenChamber открыт всегда (пароль защищает); домен добавляет HTTPS через Caddy.
 bind="${PORT}:3000"
-cfg="$(printf '%s %s %s %s %s' "${IMAGE}:${src_sum}" "$MEMORY" "$bind" "${OFFICE_DOCKER_NETWORK:-}" \
-  "$(sha256sum "${STATE}/office.env" | cut -c1-12)" | sha256sum | cut -c1-12)"
+cfg="$(printf '%s %s %s %s %s %s %s' "${IMAGE}:${src_sum}" "$memory_mb" "$swap_mb" "$bind" \
+  "${OFFICE_DOCKER_NETWORK:-}" "$(sha256sum "${STATE}/office.env" | cut -c1-12)" | sha256sum | cut -c1-12)"
 if [ "$(docker inspect -f '{{index .Config.Labels "ai-native.config"}}' "$CT" 2>/dev/null || true)" != "$cfg" ]; then
   docker rm -f "$CT" >/dev/null 2>&1 || true
   # OFFICE_DOCKER_NETWORK — своя сеть для контейнера (стенд: сеть по умолчанию совпадает с сетью самого стенда).
@@ -185,14 +278,14 @@ if [ "$(docker inspect -f '{{index .Config.Labels "ai-native.config"}}' "$CT" 2>
   # так четыре раза за неделю). /tmp — tmpfs с лимитом: временные файлы OpenCode (work-деревья) не съедают диск
   # и исчезают при перезапуске.
   docker run -d --name "$CT" --restart unless-stopped --label "ai-native.config=${cfg}" "${net_args[@]}" \
-    --memory "$MEMORY" --memory-swap "$MEMORY" \
+    --memory "${memory_mb}m" --memory-swap "$(( memory_mb + swap_mb ))m" \
     --ulimit core=0 \
     --tmpfs /tmp:rw,size=2g,mode=1777 \
     --env-file "${STATE}/office.env" \
     -p "$bind" \
     -v ai-native-office-data:/data -v ai-native-office-run:/var/run/office \
     "${IMAGE}:${src_sum}" >/dev/null || die "контейнер офиса не запустился"
-  ok "контейнер ${CT} запущен (память до ${MEMORY})"
+  ok "контейнер ${CT} запущен (память до ${memory_mb} МБ, подкачка до ${swap_mb} МБ)"
 else
   ok "контейнер ${CT} уже на этой версии"
 fi
