@@ -6,6 +6,17 @@
 set -uo pipefail
 OC_URL="${OC_URL:-http://127.0.0.1:3000}"
 OFFICE_EXEC="${OFFICE_EXEC:-docker exec -i -u openchamber -e HOME=/home/openchamber ai-native-office}"
+# Штатные агенты OpenChamber: их создаёт сам OpenChamber (внутри только model и mode из интерфейса).
+# Это не роли харнесса — в счёт не идут. Роли харнесса живут в <проект>/.opencode/agents/,
+# глобальный каталог офиса ($HOME/.config/opencode/agents/) ядро не трогает.
+# Набор штатных агентов — в одной переменной, фильтр grep -v собирается из неё:
+# добавление нового штатного агента не должно ломать проверку молча.
+built_in_agents="build explore general"
+built_in_filter=""
+for a in $built_in_agents; do
+  built_in_filter+="${built_in_filter:+|}${a}"
+done
+built_in_filter="/(${built_in_filter})\.md$"
 fails=0
 pass() { printf '  ✓ %s\n' "$*"; }
 fail() { printf '  ✗ %s\n' "$*"; fails=$((fails + 1)); }
@@ -28,9 +39,9 @@ code=$(python3 -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))
   | curl -s -c "$jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data @- "${OC_URL}/auth/session")
 [ "$code" = "200" ] && pass "вход паролем OpenChamber" || fail "вход паролем: ${code}"
 
-# В ядре агентов нет: в глобальном каталоге — пусто, встроенные (build, plan, general) — не в счёт.
-# В ядре агентов нет. OpenChamber сам создаёт служебный build.md с выбранной моделью — его не считаем.
-custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | grep -v "/build\.md$" | wc -l' 2>/dev/null)"
+# В ядре агентов нет: в глобальном каталоге — только штатные агенты OpenChamber (build, explore, general),
+# они в счёт не идут. Пользовательских агентов в ядре быть не должно.
+custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | grep -vE "$1" | wc -l' _ "$built_in_filter" 2>/dev/null)"
 [ "${custom:-0}" = "0" ] && pass "пользовательских агентов нет (ядро без харнесса)" || fail "в ядре есть агенты: ${custom}"
 
 tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg as-role host plantuml; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
