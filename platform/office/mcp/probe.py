@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Проверка MCP-сервера по stdio: запуск, авторизация, список инструментов,
+"""Проверка MCP-сервера по stdio или streamable-http: запуск, авторизация, список инструментов,
 минимальная полезная операция, обработка ошибки, повторное подключение.
 
-Только стандартная библиотека. Клиент говорит по JSON-RPC 2.0 строками JSON
-(транспорт stdio спецификации MCP).
+Только стандартная библиотека. Клиент говорит по JSON-RPC 2.0.
 """
 from __future__ import annotations
 
@@ -22,6 +21,16 @@ CLIENT = {"name": "office-mcp-probe", "version": "1"}
 
 class ServerError(RuntimeError):
     """Сервер не ответил, ответил ошибкой JSON-RPC или закрыл поток."""
+
+
+class RpcError(ServerError):
+    """Сервер вернул ошибку JSON-RPC для запроса."""
+
+
+class HttpStatusError(ServerError):
+    def __init__(self, method: str, status: int, reason: str) -> None:
+        super().__init__(f"{method}: HTTP {status} {reason}")
+        self.status = status
 
 
 class Stdio:
@@ -83,7 +92,7 @@ class Stdio:
             if message.get("id") != ident:
                 continue
             if "error" in message:
-                raise ServerError(f"{method}: {json.dumps(message['error'], ensure_ascii=False)[:300]}")
+                raise RpcError(f"{method}: {json.dumps(message['error'], ensure_ascii=False)[:300]}")
             return message.get("result") or {}
 
     def notify(self, method: str, params: dict | None = None) -> None:
@@ -114,6 +123,7 @@ class Http:
         self.url = url
         self.headers = dict(headers or {})
         self.session_id: str | None = None
+        self.protocol_version: str | None = None
         self._id = 0
 
     def _post(self, message: dict, timeout: float) -> dict | None:
@@ -121,6 +131,8 @@ class Http:
                    "Accept": "application/json, text/event-stream"}
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
+        if self.protocol_version:
+            headers["MCP-Protocol-Version"] = self.protocol_version
         request = urllib.request.Request(self.url, data=json.dumps(message).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             session = response.headers.get("Mcp-Session-Id")
@@ -146,20 +158,27 @@ class Http:
         try:
             message = self._post({"jsonrpc": "2.0", "id": ident, "method": method, "params": params or {}}, timeout)
         except urllib.error.HTTPError as error:
-            raise ServerError(f"{method}: HTTP {error.code} {error.reason}") from error
+            raise HttpStatusError(method, error.code, error.reason) from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise ServerError(f"{method}: транспорт недоступен ({error})") from error
-        if message is None:
-            raise ServerError(f"{method}: пустой ответ")
+        if not isinstance(message, dict) or message.get("id") != ident:
+            raise ServerError(f"{method}: нет ответа на запрос {ident}")
         if "error" in message:
-            raise ServerError(f"{method}: {json.dumps(message['error'], ensure_ascii=False)[:300]}")
-        return message.get("result") or {}
+            raise RpcError(f"{method}: {json.dumps(message['error'], ensure_ascii=False)[:300]}")
+        result = message.get("result")
+        if not isinstance(result, dict):
+            raise ServerError(f"{method}: результат JSON-RPC отсутствует или не является объектом")
+        if method == "initialize":
+            self.protocol_version = result.get("protocolVersion")
+        return result
 
     def notify(self, method: str, params: dict | None = None) -> None:
         try:
             self._post({"jsonrpc": "2.0", "method": method, "params": params or {}}, 30.0)
-        except (urllib.error.URLError, TimeoutError, OSError):
-            pass  # уведомление не требует ответа
+        except urllib.error.HTTPError as error:
+            raise HttpStatusError(method, error.code, error.reason) from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise ServerError(f"{method}: транспорт недоступен ({error})") from error
 
     def tail(self, lines: int = 5) -> str:
         return "транспорт streamable-http"
@@ -195,31 +214,40 @@ def session(server, call: dict | None,
     """Один сеанс: initialize → tools/list → вызов инструмента. `server` — Stdio или Http."""
     steps: list[dict] = []
     names: list[str] = []
+    stage = "initialize"
     try:
         started = time.time()
         info = server.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT},
                               timeout=init_timeout)
-        server.notify("notifications/initialized")
+        stage = "notifications/initialized"
+        server.notify(stage)
         meta = info.get("serverInfo") or {}
         steps.append({"step": "initialize", "ok": True, "seconds": round(time.time() - started, 1),
                       "detail": f"{meta.get('name', '?')} {meta.get('version', '')}; протокол {info.get('protocolVersion', '?')}".strip()})
-        tools = server.request("tools/list", {}, timeout=init_timeout).get("tools") or []
+        stage = "tools/list"
+        tools = server.request(stage, {}, timeout=init_timeout).get("tools") or []
         names = [str(tool.get("name")) for tool in tools if tool.get("name")]
         steps.append({"step": "tools/list", "ok": bool(names), "detail": f"инструментов: {len(names)}; {', '.join(names[:15])}"})
         if call:
-            result = server.request("tools/call", {"name": call["tool"], "arguments": call.get("arguments") or {}},
+            stage = "tools/call"
+            result = server.request(stage, {"name": call["tool"], "arguments": call.get("arguments") or {}},
                                     timeout=call_timeout)
             is_error = is_failure(result, failure_prefixes)
             steps.append({"step": f"вызов {call['tool']}", "ok": not is_error, "is_error": is_error,
                           "detail": text_of(result)[:400] or "(пустой результат)"})
     except ServerError as error:
-        steps.append({"step": "сеанс", "ok": False, "detail": str(error)[:500]})
+        failure = {"step": stage, "ok": False, "detail": str(error)[:500]}
+        if isinstance(error, RpcError):
+            failure["is_error"] = True
+        if isinstance(error, HttpStatusError):
+            failure["http_status"] = error.status
+        steps.append(failure)
     finally:
         server.close()
     return steps, names
 
 
-def verify_client(make_client, make_auth_client, probe: dict) -> dict:
+def verify_client(make_client, make_auth_client, probe: dict, *, auth_status: int | None = None) -> dict:
     """Полная проверка: рабочий сеанс, ошибка по существу, ошибка авторизации, повторное подключение."""
     steps: list[dict] = []
     prefixes = probe.get("failure_prefixes") or []
@@ -229,19 +257,27 @@ def verify_client(make_client, make_auth_client, probe: dict) -> dict:
     steps.append({"phase": "запуск, авторизация, список инструментов, операция", "step": "запрещённые инструменты",
                   "ok": not forbidden, "detail": f"найдены: {forbidden}" if forbidden else "не найдены"})
     if probe.get("error"):
-        error_steps, _ = session(make_client(), probe["error"], failure_prefixes=prefixes)
-        failed = [item for item in error_steps if not item["ok"] or item.get("is_error")]
+        error_steps, error_names = session(make_client(), probe["error"], failure_prefixes=prefixes)
+        last = error_steps[-1]
+        expected = probe["error"].get("detail_contains", "")
+        rejected = (probe["error"]["tool"] in error_names and all(item["ok"] for item in error_steps[:-1])
+                    and last.get("is_error") and expected in last["detail"])
         steps.append({"phase": "обработка ошибки", "step": f"вызов {probe['error']['tool']} с неверными данными",
-                      "ok": bool(failed), "detail": (failed[-1]["detail"] if failed else "ошибки не было")[:400]})
+                      "ok": bool(rejected), "detail": last["detail"][:400]})
     if make_auth_client is not None:
         auth_steps, _ = session(make_auth_client(), probe.get("call"), failure_prefixes=prefixes)
         failed = [item for item in auth_steps if not item["ok"] or item.get("is_error")]
+        rejected = bool(failed) if auth_status is None else (
+            len(auth_steps) == 1 and auth_steps[0]["step"] == "initialize"
+            and auth_steps[0].get("http_status") == auth_status
+        )
         steps.append({"phase": "ошибка авторизации", "step": "сеанс с неверными учётными данными",
-                      "ok": bool(failed), "detail": (failed[-1]["detail"] if failed else "отказа не было")[:400]})
+                      "ok": rejected, "detail": (failed[-1]["detail"] if failed else "отказа не было")[:400]})
     again, again_names = session(make_client(), probe.get("call"), failure_prefixes=prefixes)
     steps += [{"phase": "повторное подключение", **item} for item in again]
+    same_tools = bool(names) and sorted(again_names) == sorted(names)
     steps.append({"phase": "повторное подключение", "step": "тот же список инструментов",
-                  "ok": again_names == names, "detail": f"совпал: {again_names == names}"})
+                  "ok": same_tools, "detail": f"совпал: {same_tools}"})
     return {"ok": all(item["ok"] for item in steps), "tools": names, "steps": steps}
 
 
@@ -256,5 +292,5 @@ def verify(command: list[str], env: dict | None, probe: dict,
 def verify_http(url: str, headers: dict | None, probe: dict, auth_headers: dict | None = None) -> dict:
     """Проверка сервера по streamable-http. `auth_headers` — заголовки сеанса с неверными учётными данными."""
     return verify_client(lambda: Http(url, headers),
-                         (lambda: Http(url, auth_headers if auth_headers is not None else {})) if auth_headers is not None else None,
-                         probe)
+                         (lambda: Http(url, auth_headers)) if auth_headers is not None else None,
+                         probe, auth_status=401)

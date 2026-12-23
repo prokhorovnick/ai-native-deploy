@@ -310,7 +310,8 @@
         },
         "error": {
           "tool": "PowerShell",
-          "arguments": {}
+          "arguments": {},
+          "detail_contains": "Missing required argument"
         }
       },
       "verified": {
