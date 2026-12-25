@@ -24,14 +24,15 @@ printf 'custom\n' > "$project/.opencode/skills/custom/SKILL.md"
 printf 'readme\n' > "$project/README.md"
 
 git clone -q --depth 1 "$HARNESS" "$work/harness" 2>/dev/null || { printf '  ✗ харнесс не клонирован: %s\n' "$HARNESS"; exit 1; }
-expected="$(cd "$work/harness" && find agents skills -type f | sort)"
+expected="$(cd "$work/harness" && find agents skills automation -type f | sort)"
 
 if hire "$work/run1.log"; then pass "первая установка"; else fail "первая установка: $(tail -n 2 "$work/run1.log" | tr '\n' ' ')"; fi
 [ "$(ls -1 "$project/.opencode/agents"/*.md 2>/dev/null | wc -l)" = "6" ] && pass "шесть ролей" || fail "ролей: $(ls -1 "$project/.opencode/agents"/*.md 2>/dev/null | wc -l)"
 [ -f "$project/.opencode/skills/office/office-project/scripts/project.py" ] && pass "скилл office-project установлен" || fail "скилла office-project нет"
+[ -f "$project/.opencode/automation/contract.py" ] && pass "общая CLI установлена" || fail "общей CLI нет"
 [ -f "$project/.opencode/harness.lock" ] && pass "lock создан" || fail "lock не создан"
 if [ "$(cat "$project/.opencode/harness.lock" 2>/dev/null)" = "$expected" ]; then pass "lock совпадает с составом харнесса"; else fail "lock расходится с составом харнесса"; fi
-installed="$(cd "$project/.opencode" && find agents skills -type f | sort | grep -v '^skills/custom/' | grep -v '^harness.lock$')"
+installed="$(cd "$project/.opencode" && find agents skills automation -type f | sort | grep -v '^skills/custom/' | grep -v '^harness.lock$')"
 [ "$installed" = "$expected" ] && pass "состав установленного совпадает с харнессом" || fail "состав установленного расходится"
 [ "$(cat "$project/.opencode/skills/custom/SKILL.md" 2>/dev/null)" = "custom" ] && pass "чужой скилл не тронут" || fail "чужой скилл изменён"
 [ "$(cat "$project/README.md" 2>/dev/null)" = "readme" ] && pass "файл проекта не тронут" || fail "файл проекта изменён"

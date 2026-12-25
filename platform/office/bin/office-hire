@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# office-hire — нанимает агентов офиса в проект: кладёт агентов и скиллы из харнесса в .opencode/.
+# office-hire — нанимает агентов офиса в проект: кладёт агентов, скиллы и общую CLI (automation) из харнесса в .opencode/.
 # Запуск: в каталоге проекта (команда /office-hire в OpenChamber) или вручную:
 #   office-hire [версия]      — версия: тег или ветка харнесса; по умолчанию main
 # Что делает: скачивает харнесс и заменяет файлы, которые ставил раньше (список — в .opencode/harness.lock);
+# состав: agents, skills и automation (общая CLI харнесса), если она есть в харнессе;
 # чужие файлы проекта не трогает. Печатает нанятых агентов, скиллы и заменённые файлы.
 set -euo pipefail
 
@@ -33,6 +34,9 @@ git clone -q --depth 1 --branch "$REF" "$HARNESS_URL" "${tmp}/harness" 2>/dev/nu
 sha="$(git -C "${tmp}/harness" rev-parse --short=8 HEAD)"
 
 install -d -m 755 "${TARGET}/agents" "${TARGET}/skills"
+if [ -d "${tmp}/harness/automation" ]; then
+  install -d -m 755 "${TARGET}/automation"
+fi
 
 # Прежние файлы харнесса убираем (только те, что ставили мы), затем ставим новые.
 replaced=()
@@ -46,7 +50,7 @@ if [ -f "$LOCK" ]; then
   done < "$LOCK"
 fi
 installed=()
-for f in $(cd "${tmp}/harness" && find agents skills -type f 2>/dev/null | sort); do
+for f in $(cd "${tmp}/harness" && find agents skills automation -type f 2>/dev/null | sort); do
   dest="${TARGET}/${f#harness/}"
   install -d -m 755 "$(dirname "$dest")"
   if [ -f "$dest" ] && ! cmp -s "${tmp}/harness/$f" "$dest"; then
@@ -56,13 +60,16 @@ for f in $(cd "${tmp}/harness" && find agents skills -type f 2>/dev/null | sort)
   installed+=("${f#harness/}")
 done
 
-( cd "${tmp}/harness" && find agents skills -type f 2>/dev/null | sort ) > "$LOCK"
+( cd "${tmp}/harness" && find agents skills automation -type f 2>/dev/null | sort ) > "$LOCK"
 
 agents="$(cd "${tmp}/harness/agents" && ls -1 *.md 2>/dev/null | sed 's/\.md$//' | tr '\n' ' ' | sed 's/ $//')"
 skills="$(cd "${tmp}/harness/skills" && ls -1 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 printf 'office-hire: харнесс %s (%s), версия %s\n' "$HARNESS_URL" "$sha" "$REF"
 printf 'office-hire: наняты агенты: %s\n' "${agents:-нет}"
 printf 'office-hire: скиллы: %s\n' "${skills:-нет}"
+if [ -f "${TARGET}/automation/contract.py" ]; then
+  printf 'office-hire: общая CLI: automation/contract.py\n'
+fi
 printf 'office-hire: файлов установлено: %s\n' "${#installed[@]}"
 if [ "${#replaced[@]}" -gt 0 ]; then
   printf 'office-hire: изменённых файлов: %s\n' "${#replaced[@]}"
