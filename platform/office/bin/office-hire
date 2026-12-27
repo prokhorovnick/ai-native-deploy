@@ -50,7 +50,7 @@ if [ -f "$LOCK" ]; then
   done < "$LOCK"
 fi
 installed=()
-for f in $(cd "${tmp}/harness" && find agents skills automation -type f 2>/dev/null | sort); do
+for f in $(cd "${tmp}/harness" && { find agents skills automation -type f 2>/dev/null || true; } | sort); do
   dest="${TARGET}/${f#harness/}"
   install -d -m 755 "$(dirname "$dest")"
   if [ -f "$dest" ] && ! cmp -s "${tmp}/harness/$f" "$dest"; then
@@ -60,7 +60,9 @@ for f in $(cd "${tmp}/harness" && find agents skills automation -type f 2>/dev/n
   installed+=("${f#harness/}")
 done
 
-( cd "${tmp}/harness" && find agents skills automation -type f 2>/dev/null | sort ) > "$LOCK"
+# В прежних версиях харнесса нет каталога automation: find без него возвращает ошибку, а с set -e это обрывает
+# установку без отчёта. Состав берём из существующих каталогов.
+( cd "${tmp}/harness" && { find agents skills automation -type f 2>/dev/null || true; } | sort ) > "$LOCK"
 
 agents="$(cd "${tmp}/harness/agents" && ls -1 *.md 2>/dev/null | sed 's/\.md$//' | tr '\n' ' ' | sed 's/ $//')"
 skills="$(cd "${tmp}/harness/skills" && ls -1 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"

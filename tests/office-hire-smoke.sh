@@ -27,7 +27,8 @@ git clone -q --depth 1 "$HARNESS" "$work/harness" 2>/dev/null || { printf '  ✗
 expected="$(cd "$work/harness" && find agents skills automation -type f | sort)"
 
 if hire "$work/run1.log"; then pass "первая установка"; else fail "первая установка: $(tail -n 2 "$work/run1.log" | tr '\n' ' ')"; fi
-[ "$(ls -1 "$project/.opencode/agents"/*.md 2>/dev/null | wc -l)" = "6" ] && pass "шесть ролей" || fail "ролей: $(ls -1 "$project/.opencode/agents"/*.md 2>/dev/null | wc -l)"
+expected_agents="$(ls -1 "$work/harness/agents"/*.md 2>/dev/null | wc -l)"
+[ "$(ls -1 "$project/.opencode/agents"/*.md 2>/dev/null | wc -l)" = "$expected_agents" ] && pass "карточки ролей установлены: $expected_agents" || fail "ролей: $(ls -1 "$project/.opencode/agents"/*.md 2>/dev/null | wc -l) вместо $expected_agents"
 [ -f "$project/.opencode/skills/office/office-project/scripts/project.py" ] && pass "скилл office-project установлен" || fail "скилла office-project нет"
 [ -f "$project/.opencode/automation/contract.py" ] && pass "общая CLI установлена" || fail "общей CLI нет"
 [ -f "$project/.opencode/harness.lock" ] && pass "lock создан" || fail "lock не создан"
