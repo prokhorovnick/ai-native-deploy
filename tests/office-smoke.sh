@@ -44,7 +44,7 @@ code=$(python3 -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))
 custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | grep -vE "$1" | wc -l' _ "$built_in_filter" 2>/dev/null)"
 [ "${custom:-0}" = "0" ] && pass "пользовательских агентов нет (ядро без харнесса)" || fail "в ядре есть агенты: ${custom}"
 
-tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg as-role host plantuml; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
+tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg mc as-role host plantuml; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
 [ -z "$tools_missing" ] && pass "инструменты офиса в PATH" || fail "нет инструментов: ${tools_missing}"
 
 oc sh -c 'test -d /data/projects && test -w /data/projects' 2>/dev/null \

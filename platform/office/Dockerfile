@@ -9,11 +9,11 @@ ARG PLANTUML_EXT_REPO
 ARG PLANTUML_EXT_REF
 
 USER root
-# Инструменты офиса: git (работа в проекте), jq, python3, ripgrep,
+# Инструменты офиса: git (работа в проекте), jq, python3, ripgrep, mc (Midnight Commander),
 # Java, Graphviz и шрифты (просмотр диаграмм PlantUML).
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      curl git iproute2 jq less procps python3 ripgrep \
+      curl git iproute2 jq less mc procps python3 ripgrep \
       default-jre-headless fonts-dejavu-core graphviz \
  && rm -rf /var/lib/apt/lists/*
 
