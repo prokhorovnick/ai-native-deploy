@@ -5,6 +5,10 @@ local/
 tests/results/
 tests/stand/.env
 
+# Служебное office-mcp: конфиг MCP-серверов проекта и журналы uml-mcp
+opencode.json
+logs/
+
 # Состояние оркестратора
 .slim/deepwork/
 
