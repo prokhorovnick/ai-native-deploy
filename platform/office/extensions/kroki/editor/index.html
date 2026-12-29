@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body { height: 100%; }
+      body { margin: 0; padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; }
+      #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      #root > div + div { margin-top: 8px; }
+      .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .toolbar { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+      .label { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; }
+      .viewport {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        touch-action: none;
+        cursor: grab;
+        user-select: none;
+        overscroll-behavior: contain;
+      }
+      .viewport.dragging { cursor: grabbing; }
+      .viewport:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+      .viewport img { display: block; max-width: none; margin: auto; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="./main.js"></script>
+  </body>
+</html>

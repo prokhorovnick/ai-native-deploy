@@ -9,6 +9,11 @@ tests/stand/.env
 opencode.json
 logs/
 
+# Собранные бандлы расширения Kroki (собираются при сборке образа)
+platform/office/extensions/kroki/editor/main.js
+platform/office/extensions/kroki/service/main.js
+platform/office/extensions/kroki/node_modules/
+
 # Состояние оркестратора
 .slim/deepwork/
 

@@ -147,6 +147,11 @@ office-mcp apply uml-mcp --project /data/projects/<имя>
 
 Файлы диаграмм, которые сохраняет `uml-mcp`, лежат в `/data/.diagrams` на томе офиса.
 
+Превью в редакторе файлов: расширение «Kroki» (`kroki-diagrams`, живёт в образе) открывает файлы
+`*.bpmn` как диаграмму — с зумом и колесом. Остальные типы (`.mmd`, `.d2`, `.wavedrom`, `.svgbob`)
+поддержаны службой расширения; манифест расширения — `platform/office/extensions/kroki/package.json`,
+сборка — при сборке образа (bun, SDK закреплён в `bun.lock`).
+
 ## Проверка
 
 ```bash

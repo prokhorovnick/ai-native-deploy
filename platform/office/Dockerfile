@@ -55,6 +55,16 @@ RUN git init -q /opt/office/extensions/plantuml \
  && rm -rf .git \
  && chmod -R a+rX /opt/office/extensions
 
+# Расширение OpenChamber «Kroki»: превью диаграмм (BPMN и другие) в редакторе файлов.
+# Собираем при сборке образа: bun ставит SDK по bun.lock, на каждую часть — один бандл.
+COPY platform/office/extensions/kroki /opt/office/extensions/kroki
+RUN cd /opt/office/extensions/kroki \
+ && bun install --frozen-lockfile \
+ && bun build src/editor/main.js --target=browser --outfile editor/main.js \
+ && bun build src/service/main.js --target=node --outfile service/main.js \
+ && rm -rf node_modules src \
+ && chmod -R a+rX /opt/office/extensions/kroki
+
 COPY platform/office/entrypoint.sh platform/office/start.sh /opt/office/files/
 COPY platform/office/commands/office-hire.md /opt/office/files/commands/office-hire.md
 COPY platform/office/bin/as-role platform/office/bin/host platform/office/bin/office-hire platform/office/bin/office-mcp platform/office/bin/plantuml platform/office/bin/java platform/office/bin/kroki /opt/office/bin/

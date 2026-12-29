@@ -311,12 +311,16 @@ echo
 [ "$code" = 200 ] || die "OpenChamber не ответил за 10 минут: docker logs ${CT}"
 ok "OpenChamber отвечает"
 
-step "Расширение PlantUML"
-# Расширение лежит в образе; ставим его через API OpenChamber под паролем офиса. Повторный запуск ничего не ломает.
+step "Расширения"
+# Расширения лежат в образе; ставим их через API OpenChamber под паролем офиса. Повторный запуск ничего не ломает.
 python3 "${REPO_DIR}/platform/office/register-extension.py" --url "http://127.0.0.1:${PORT}" \
   --password-file "${STATE}/office.env" --id "${PLANTUML_EXT_ID}" --path /opt/office/extensions/plantuml \
   --caps "${PLANTUML_EXT_CAPS}" \
   || warn "расширение PlantUML не зарегистрировано — добавьте вручную: Settings → Extensions → Add → /opt/office/extensions/plantuml"
+python3 "${REPO_DIR}/platform/office/register-extension.py" --url "http://127.0.0.1:${PORT}" \
+  --password-file "${STATE}/office.env" --id "${KROKI_EXT_ID}" --path /opt/office/extensions/kroki \
+  --caps "${KROKI_EXT_CAPS}" \
+  || warn "расширение Kroki не зарегистрировано — добавьте вручную: Settings → Extensions → Add → /opt/office/extensions/kroki"
 
 if [ -n "$DOMAIN" ]; then
   step "HTTPS: ${DOMAIN}"

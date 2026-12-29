@@ -26,9 +26,9 @@ esac
 if [ "$file" != "-" ] && [ ! -r "$file" ]; then die "файл не читается: ${file}"; fi
 
 if [ "$file" = "-" ]; then
-  exec curl -fsS -X POST "${KROKI_URL}/${type}/${format}" \
+  exec curl -sS --fail-with-body -X POST "${KROKI_URL}/${type}/${format}" \
     -H 'Content-Type: text/plain' --data-binary @-
 else
-  exec curl -fsS -X POST "${KROKI_URL}/${type}/${format}" \
+  exec curl -sS --fail-with-body -X POST "${KROKI_URL}/${type}/${format}" \
     -H 'Content-Type: text/plain' --data-binary "@${file}"
 fi

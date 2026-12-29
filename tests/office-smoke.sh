@@ -47,6 +47,10 @@ custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | grep -
 tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg mc as-role host plantuml kroki; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
 [ -z "$tools_missing" ] && pass "инструменты офиса в PATH" || fail "нет инструментов: ${tools_missing}"
 
+# Расширение «Kroki»: превью диаграмм в редакторе файлов (.bpmn).
+oc sh -c 'test -s /opt/office/extensions/kroki/editor/main.js && test -s /opt/office/extensions/kroki/service/main.js' 2>/dev/null \
+  && pass "расширение Kroki собрано" || fail "расширение Kroki не собрано"
+
 # Kroki: шлюз отрисовки диаграмм — второй процесс в контейнере офиса, слушает только 127.0.0.1:8000.
 oc sh -c 'curl -fsS http://127.0.0.1:8000/health >/dev/null' 2>/dev/null \
   && pass "Kroki отвечает (127.0.0.1:8000)" || fail "Kroki не отвечает на 127.0.0.1:8000"

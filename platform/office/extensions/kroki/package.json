@@ -1,0 +1,40 @@
+{
+  "name": "kroki-diagrams",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.10.2"
+    },
+    "id": "kroki-diagrams",
+    "name": "Kroki",
+    "icon": "flow-chart",
+    "contributes": {
+      "fileEditors": [
+        {
+          "id": "kroki-preview",
+          "title": "Kroki",
+          "match": [
+            "*.bpmn"
+          ],
+          "entry": "editor/index.html"
+        }
+      ],
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "exec": [
+            "kroki"
+          ]
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "@openchamber/sdk": "2.10.2"
+  }
+}
