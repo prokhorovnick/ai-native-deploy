@@ -299,7 +299,7 @@
           "arguments": {}
         },
         "error": {
-          "tool": "validate_uml",
+          "tool": "generate_uml",
           "arguments": {
             "diagram_type": "no-such-type",
             "code": "@startuml\nAlice -> Bob\n@enduml"
