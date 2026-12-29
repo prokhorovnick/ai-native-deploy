@@ -38,13 +38,13 @@ COPY --from=kroki /usr/bin/d2 /usr/bin/d2
 COPY --from=kroki /etc/kroki /etc/kroki
 
 # Компаньон BPMN: приложение bpmn-js из образа Kroki. Node и Chromium берём из образа офиса.
-# Симлинк @kroki/browser-instance относительный (../../../lib/browser-instance) — поэтому
-# библиотека копируется рядом, в /usr/local/kroki-bpmn/lib, и путь остаётся верным.
+# Симлинк @kroki/browser-instance относительный (../../../lib/browser-instance) — из каталога
+# node_modules/@kroki он ведёт в /usr/local/lib/browser-instance, туда и копируем библиотеку.
 COPY --from=kroki-bpmn /usr/local/kroki/src /usr/local/kroki-bpmn/src
 COPY --from=kroki-bpmn /usr/local/kroki/assets /usr/local/kroki-bpmn/assets
 COPY --from=kroki-bpmn /usr/local/kroki/node_modules /usr/local/kroki-bpmn/node_modules
 COPY --from=kroki-bpmn /usr/local/kroki/package.json /usr/local/kroki-bpmn/package.json
-COPY --from=kroki-bpmn /usr/local/lib/browser-instance /usr/local/kroki-bpmn/lib/browser-instance
+COPY --from=kroki-bpmn /usr/local/lib/browser-instance /usr/local/lib/browser-instance
 
 # Расширение OpenChamber «PlantUML»: исходники на закреплённом коммите; собранные файлы лежат в репозитории.
 RUN git init -q /opt/office/extensions/plantuml \
