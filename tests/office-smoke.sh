@@ -63,15 +63,21 @@ check_diagram() {  # check_diagram <имя> <тип> <исходник>
   esac
 }
 check_diagram "PlantUML" plantuml '@startuml
-class Заказ { +номер: String }
+class Заказ {
+  +номер: String
+}
 @enduml'
 check_diagram "C4" structurizr 'workspace "Офис" {
   model {
     user = person "Агент"
-    office = softwareSystem "Офис" {
-      api = component "API"
-    }
+    office = softwareSystem "Офис"
     user -> office "работает в"
+  }
+  views {
+    systemContext office "Context" {
+      include *
+      autoLayout
+    }
   }
 }'
 check_diagram "BPMN (деятельность)" plantuml '@startuml
@@ -84,14 +90,13 @@ else (нет)
 endif
 stop
 @enduml'
-check_diagram "UX wireframe" plantuml '@startuml
-salt
+check_diagram "UX wireframe" plantuml '@startsalt
 {
-  Login          | "user@host"
-  Password       | "********"
-  [Sign in]      | [   ]
+  Login | "user@host"
+  Password | "***"
+  [Sign in] | [ ]
 }
-@enduml'
+@endsalt'
 check_diagram "state" plantuml '@startuml
 [*] --> Новый
 Новый --> Готов
@@ -102,9 +107,18 @@ check_diagram "mindmap" plantuml '@startmindmap
 ** Диаграммы
 ** MCP
 @endmindmap'
-check_diagram "ERD" erd 'title Схема
-[Пользователь] ||--o{ [Заказ] : создаёт
-[Заказ] ||--|{ [Позиция] : содержит'
+check_diagram "ERD" erd 'title {label: "Заказы"}
+
+[user]
+  *id {label: "идентификатор"}
+  email {label: "почта"}
+
+[order]
+  *id {label: "номер"}
+  user_id {label: "владелец"}
+
+user 1--* order'
+check_diagram "D2" d2 'a -> b: привет'
 
 # uml-mcp ставится отдельно (office-mcp install uml-mcp) и живёт на томе офиса.
 if oc sh -c 'test -x "$HOME/.local/share/office-mcp/uv/tools/uml-mcp/bin/uml-mcp"' 2>/dev/null; then
