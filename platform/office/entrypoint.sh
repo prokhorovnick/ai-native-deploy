@@ -19,10 +19,33 @@ done
 
 # Каталоги проектов: каждый проект — свой каталог с .opencode/ (агенты и скиллы из харнесса).
 install -d -o "$U" -g "$U" "${DATA}/projects"
+# Файлы диаграмм uml-mcp — на томе офиса, чтобы переживали пересборку образа.
+install -d -o "$U" -g "$U" -m 755 "${DATA}/.diagrams"
 
 # Ключ meta (доступ к серверу офиса) и known_hosts — отдельный том; агентам закрыт правилами OpenCode.
 install -d -o "$U" -g "$U" -m 700 /var/run/office
 install -d -o "$U" -g "$U" -m 700 /var/run/office/meta
+
+# Kroki — шлюз отрисовки диаграмм: второй процесс в контейнере, слушает только 127.0.0.1:8000.
+# Поднимаем до OpenChamber, чтобы к началу работы офиса отрисовка уже отвечала.
+# Офис стартует и без Kroki: работающий офис с отказом отрисовки лучше, чем простой офис.
+kroki_log=/var/run/office/kroki.log
+setpriv --reuid="$U" --regid="$U" --init-groups --inh-caps=-all \
+  env HOME="$H" USER="$U" /usr/bin/java -Xmx256m -XX:+DisableAttachMechanism \
+    -Dlogback.configurationFile=/etc/kroki/logback.xml \
+    -jar /usr/local/kroki/kroki-server.jar >"$kroki_log" 2>&1 &
+kroki_pid=$!
+for _ in $(seq 1 60); do
+  if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi
+  if ! kill -0 "$kroki_pid" 2>/dev/null; then break; fi
+  sleep 1
+done
+if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+  echo "Kroki готов: http://127.0.0.1:8000"
+else
+  echo "! Kroki не поднялся — диаграммы не рисуются; журнал: ${kroki_log}" >&2
+  tail -n 20 "$kroki_log" >&2 || true
+fi
 
 exec setpriv --reuid="$U" --regid="$U" --init-groups --inh-caps=-all \
   env HOME="$H" USER="$U" GIT_CONFIG_GLOBAL="${H}/.config/git/config" bash /opt/office/files/start.sh

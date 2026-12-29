@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# kroki <тип> [файл] [формат] — отрисовать диаграмму через Kroki (шлюз в этом же контейнере).
+# Типы: plantuml, state, c4plantuml, structurizr, erd, d2, graphviz, mermaid, bpmn …
+#   mindmap — PlantUML (@startmindmap), UX wireframe — PlantUML (salt), BPMN — диаграмма деятельности.
+# Примеры:
+#   kroki plantuml diagram.puml            → SVG в stdout
+#   kroki plantuml diagram.puml png        → PNG в stdout
+#   cat diagram.puml | kroki plantuml      → SVG из stdin
+#   kroki plantuml diagram.puml svg > diagram.svg
+set -euo pipefail
+
+KROKI_URL="${KROKI_URL:-http://127.0.0.1:8000}"
+
+die() { printf 'kroki: %s\n' "$*" >&2; exit 2; }
+
+[ $# -ge 1 ] || die "использование: kroki <тип> [файл] [формат]"
+type="$1"; file="${2:--}"; format="${3:-svg}"
+
+case "$type" in
+  ""|-*) die "тип диаграммы: plantuml, state, c4plantuml, structurizr, erd, d2, graphviz" ;;
+esac
+case "$format" in
+  svg|png|pdf|jpeg) ;;
+  *) die "формат: svg, png, pdf или jpeg" ;;
+esac
+if [ "$file" != "-" ] && [ ! -r "$file" ]; then die "файл не читается: ${file}"; fi
+
+if [ "$file" = "-" ]; then
+  exec curl -fsS -X POST "${KROKI_URL}/${type}/${format}" \
+    -H 'Content-Type: text/plain' --data-binary @-
+else
+  exec curl -fsS -X POST "${KROKI_URL}/${type}/${format}" \
+    -H 'Content-Type: text/plain' --data-binary "@${file}"
+fi

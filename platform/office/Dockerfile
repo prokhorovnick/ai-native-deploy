@@ -1,6 +1,9 @@
 # Образ офиса: OpenChamber (OpenCode внутри). Только инструменты офиса — без агентов, скиллов и инфраструктуры.
 # Агенты приходят из репозитория харнесса и ставятся в проект (см. README).
 ARG OPENCHAMBER_IMAGE
+ARG KROKI_IMAGE
+# Kroki — шлюз отрисовки диаграмм. Из образа берём сервер и два движка (erd, d2).
+FROM ${KROKI_IMAGE} AS kroki
 FROM ${OPENCHAMBER_IMAGE}
 
 ARG PLANTUML_VERSION
@@ -24,6 +27,13 @@ RUN install -d -m 755 /usr/share/plantuml \
  && echo "${PLANTUML_SHA256}  /usr/share/plantuml/plantuml.jar" | sha256sum -c - \
  && chmod 644 /usr/share/plantuml/plantuml.jar
 
+# Kroki: сервер и движки диаграмм внутри образа офиса — второй процесс, слушает только 127.0.0.1:8000.
+# PlantUML и Graphviz в образе уже есть, Kroki зовёт их через KROKI_*_BIN_PATH.
+COPY --from=kroki /usr/local/kroki /usr/local/kroki
+COPY --from=kroki /usr/bin/erd /usr/bin/erd
+COPY --from=kroki /usr/bin/d2 /usr/bin/d2
+COPY --from=kroki /etc/kroki /etc/kroki
+
 # Расширение OpenChamber «PlantUML»: исходники на закреплённом коммите; собранные файлы лежат в репозитории.
 RUN git init -q /opt/office/extensions/plantuml \
  && cd /opt/office/extensions/plantuml \
@@ -35,12 +45,23 @@ RUN git init -q /opt/office/extensions/plantuml \
 
 COPY platform/office/entrypoint.sh platform/office/start.sh /opt/office/files/
 COPY platform/office/commands/office-hire.md /opt/office/files/commands/office-hire.md
-COPY platform/office/bin/as-role platform/office/bin/host platform/office/bin/office-hire platform/office/bin/office-mcp platform/office/bin/plantuml platform/office/bin/java /opt/office/bin/
+COPY platform/office/bin/as-role platform/office/bin/host platform/office/bin/office-hire platform/office/bin/office-mcp platform/office/bin/plantuml platform/office/bin/java platform/office/bin/kroki /opt/office/bin/
 # Реестр публичных MCP-серверов и клиент проверки. Ничего не устанавливается и не подключается само.
 COPY platform/office/mcp/registry.json platform/office/mcp/probe.py /opt/office/mcp/
 RUN chmod 755 /opt/office/files/entrypoint.sh /opt/office/files/start.sh \
- && chmod 755 /opt/office/bin/as-role /opt/office/bin/host /opt/office/bin/office-hire /opt/office/bin/office-mcp /opt/office/bin/plantuml /opt/office/bin/java \
- && chmod 644 /opt/office/mcp/registry.json /opt/office/mcp/probe.py
+ && chmod 755 /opt/office/bin/as-role /opt/office/bin/host /opt/office/bin/office-hire /opt/office/bin/office-mcp /opt/office/bin/plantuml /opt/office/bin/java /opt/office/bin/kroki \
+ && chmod 644 /opt/office/mcp/registry.json /opt/office/mcp/probe.py && chmod 755 /usr/local/kroki/kroki-server.jar /usr/bin/erd /usr/bin/d2
+
+# Kroki: слушает только локальный адрес, наружу не публикуется. Движки: PlantUML и Graphviz в образе уже есть,
+# erd и d2 — из образа Kroki. MCP-сервер uml-mcp и CLI-обёртка ходят сюда по KROKI_SERVER.
+ENV KROKI_LISTEN=127.0.0.1:8000 \
+    KROKI_PLANTUML_BIN_PATH=/opt/office/bin/plantuml \
+    KROKI_DOT_BIN_PATH=/usr/bin/dot \
+    KROKI_ERD_BIN_PATH=/usr/bin/erd \
+    KROKI_D2_BIN_PATH=/usr/bin/d2 \
+    KROKI_COMMAND_TIMEOUT=10s \
+    KROKI_SERVER=http://127.0.0.1:8000 \
+    MCP_OUTPUT_DIR=/data/.diagrams
 
 ENV PATH=/opt/office/bin:/home/openchamber/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     OPENCHAMBER_API_ONLY=true \

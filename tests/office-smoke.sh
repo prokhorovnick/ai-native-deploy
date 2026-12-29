@@ -44,8 +44,78 @@ code=$(python3 -c 'import json,sys; print(json.dumps({"password": sys.argv[1]}))
 custom="$(oc sh -c 'ls "$HOME/.config/opencode/agents/"*.md 2>/dev/null | grep -vE "$1" | wc -l' _ "$built_in_filter" 2>/dev/null)"
 [ "${custom:-0}" = "0" ] && pass "пользовательских агентов нет (ядро без харнесса)" || fail "в ядре есть агенты: ${custom}"
 
-tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg mc as-role host plantuml; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
+tools_missing="$(oc sh -c 'for t in git curl jq python3 ssh rg mc as-role host plantuml kroki; do command -v "$t" >/dev/null || printf "%s " "$t"; done' 2>/dev/null)"
 [ -z "$tools_missing" ] && pass "инструменты офиса в PATH" || fail "нет инструментов: ${tools_missing}"
+
+# Kroki: шлюз отрисовки диаграмм — второй процесс в контейнере офиса, слушает только 127.0.0.1:8000.
+oc sh -c 'curl -fsS http://127.0.0.1:8000/health >/dev/null' 2>/dev/null \
+  && pass "Kroki отвечает (127.0.0.1:8000)" || fail "Kroki не отвечает на 127.0.0.1:8000"
+
+# По одному представителю каждого обещанного типа диаграмм: PlantUML, C4, BPMN (деятельность),
+# UX wireframe (salt), state, mindmap, ERD.
+diagram() {  # diagram <тип> <исходник> — рисует через Kroki и печатает SVG
+  printf '%s\n' "$2" | oc sh -c "kroki $1" 2>/dev/null
+}
+check_diagram() {  # check_diagram <имя> <тип> <исходник>
+  case "$(diagram "$2" "$3")" in
+    *"<svg"*) pass "Kroki рисует $1" ;;
+    *) fail "Kroki не нарисовал $1" ;;
+  esac
+}
+check_diagram "PlantUML" plantuml '@startuml
+class Заказ { +номер: String }
+@enduml'
+check_diagram "C4" structurizr 'workspace "Офис" {
+  model {
+    user = person "Агент"
+    office = softwareSystem "Офис" {
+      api = component "API"
+    }
+    user -> office "работает в"
+  }
+}'
+check_diagram "BPMN (деятельность)" plantuml '@startuml
+start
+:Запрос;
+if (Проверка?) then (да)
+  :Обработка;
+else (нет)
+  :Отказ;
+endif
+stop
+@enduml'
+check_diagram "UX wireframe" plantuml '@startuml
+salt
+{
+  Login          | "user@host"
+  Password       | "********"
+  [Sign in]      | [   ]
+}
+@enduml'
+check_diagram "state" plantuml '@startuml
+[*] --> Новый
+Новый --> Готов
+Готов --> [*]
+@enduml'
+check_diagram "mindmap" plantuml '@startmindmap
+* Офис
+** Диаграммы
+** MCP
+@endmindmap'
+check_diagram "ERD" erd 'title Схема
+[Пользователь] ||--o{ [Заказ] : создаёт
+[Заказ] ||--|{ [Позиция] : содержит'
+
+# uml-mcp ставится отдельно (office-mcp install uml-mcp) и живёт на томе офиса.
+if oc sh -c 'test -x "$HOME/.local/share/office-mcp/uv/tools/uml-mcp/bin/uml-mcp"' 2>/dev/null; then
+  verify="$(oc sh -c 'office-mcp verify uml-mcp' 2>/dev/null)"
+  case "$verify" in
+    *'"ok": true'*) pass "uml-mcp отвечает (проверка MCP)" ;;
+    *) fail "uml-mcp не прошёл проверку" ;;
+  esac
+else
+  pass "uml-mcp не установлен — office-mcp install uml-mcp"
+fi
 
 oc sh -c 'test -d /data/projects && test -w /data/projects' 2>/dev/null \
   && pass "каталог проектов готов (/data/projects)" || fail "нет каталога проектов"

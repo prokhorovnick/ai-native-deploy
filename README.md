@@ -82,6 +82,7 @@ sudo ./install.sh --domain opencode.example.com
 | `openstack` — MCP-OpenStack-Ops (MIT) | офис | 5.2.1 | CloudCore и другие облака с OpenStack API: 72 инструмента чтения | проверен 2026-12-23 |
 | `gitea` — gitea-mcp (MIT) | офис | 1.14.0 | Gitea и Forgejo: 28 инструментов чтения | проверен 2026-12-23 |
 | `ssh` — ssh-mcp (MIT) | офис | 2.34.0 | Linux-стенды по SSH: 16 инструментов | проверен 2026-12-23 |
+| `uml-mcp` — UML-MCP (MIT) | офис | 1.5.0 | диаграммы в чате: PlantUML, C4, BPMN, wireframes, state, mindmap, ERD | проверен 2026-12-29 |
 | `windows` — Windows-MCP (MIT) | Windows-стенд | 0.9.1 | экран, ввод, команды, файлы, приложения | не проверялся |
 | `ios-simulator` — ios-simulator-mcp (MIT) | macOS-стенд | 2.2.1 | симулятор iOS | не проверялся |
 | `mobile` — mobile-mcp (Apache-2.0) | стенды Android и macOS | latest | iOS и Android: симуляторы, эмуляторы, устройства | не проверялся |
@@ -109,6 +110,42 @@ CloudCore: `OS_AUTH_HOST=os-api.rocketcloud.ru`, `OS_AUTH_PORT=443/identity`, `O
 `OS_ENDPOINT_SOURCE=catalog`, `OS_REGION_NAME` — регион из каталога (`ru-central`).
 
 Проверка на стенде: `tests/mcp/README.md`.
+
+## Диаграммы
+
+В образе офиса — шлюз отрисовки **Kroki** (сервер и движки `erd`, `d2`): второй процесс в контейнере,
+слушает только `127.0.0.1:8000`, наружу не публикуется. PlantUML и Graphviz Kroki зовёт из образа офиса.
+Образ и версия — в `platform/versions.env` (`KROKI_IMAGE`, закреплён по digest).
+
+Из командной строки:
+
+```bash
+kroki plantuml diagram.puml > diagram.svg     # тип, файл (или - для stdin), формат: svg|png|pdf|jpeg
+kroki erd schema.puml                         # ERD
+kroki structurizr c4.puml                     # C4
+```
+
+Через MCP-сервер `uml-mcp` то же самое умеет агент (диаграмма появляется в чате):
+
+```bash
+office-mcp install uml-mcp                    # ставится на том офиса, образ не меняется
+office-mcp verify uml-mcp
+office-mcp apply uml-mcp --project /data/projects/<имя>
+```
+
+Типы диаграмм и чем они рисуются:
+
+| Тип | Чем | Примечание |
+|---|---|---|
+| PlantUML | `kroki plantuml` | класс, последовательность, диаграмма деятельности, развёртывание |
+| C4 | `kroki structurizr`, `kroki c4plantuml` | C4-Context/Container/Component; `c4plantuml` требует `!include` и работает в safe-режиме Kroki |
+| BPMN | `kroki plantuml` | диаграмма деятельности PlantUML; настоящий BPMN 2.0 не входит (нужен Chromium) |
+| UX wireframes | `kroki plantuml` | PlantUML `salt` |
+| State diagram | `kroki plantuml` | |
+| Mindmap | `kroki plantuml` | PlantUML `@startmindmap` |
+| ERD | `kroki erd` | |
+
+Файлы диаграмм, которые сохраняет `uml-mcp`, лежат в `/data/.diagrams` на томе офиса.
 
 ## Проверка
 

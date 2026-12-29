@@ -233,6 +233,7 @@ else
   # сеть самого контейнера, иначе DNS в сборочном контейнере не работает.
   build_net=(); [ -n "${OFFICE_BUILD_NETWORK:-}" ] && build_net=(--network "${OFFICE_BUILD_NETWORK}")
   docker build -q "${build_net[@]}" --build-arg OPENCHAMBER_IMAGE="$OPENCHAMBER_IMAGE" \
+    --build-arg KROKI_IMAGE="$KROKI_IMAGE" \
     --build-arg PLANTUML_VERSION="$PLANTUML_VERSION" --build-arg PLANTUML_SHA256="$PLANTUML_SHA256" \
     --build-arg PLANTUML_EXT_REPO="$PLANTUML_EXT_REPO" --build-arg PLANTUML_EXT_REF="$PLANTUML_EXT_REF" \
     -f "${ctx}/platform/office/Dockerfile" \

@@ -269,6 +269,55 @@
       }
     },
     {
+      "id": "uml-mcp",
+      "name": "UML-MCP (диаграммы через Kroki)",
+      "purpose": "Отрисовка диаграмм в чате: PlantUML, C4, BPMN, UX wireframes, state, mindmap, ERD",
+      "host": "office",
+      "upstream": "https://github.com/antoinebou12/uml-mcp",
+      "license": "MIT",
+      "version": "1.5.0",
+      "kind": "uv",
+      "package": "git+https://github.com/antoinebou12/uml-mcp@164581f2cbdaa7881cc922934dee59762e1dbe5d",
+      "python": "3.14",
+      "entry": "uml-mcp",
+      "args": [
+        "--transport",
+        "stdio"
+      ],
+      "env_file": null,
+      "read_only": "Нет: сервер пишет файлы диаграмм в MCP_OUTPUT_DIR (/data/.diagrams на томе офиса).",
+      "coverage": "37 типов через Kroki (UML, C4, BPMN, ERD, D2, Graphviz, Mermaid), 15 интерактивных и 54 editorial.",
+      "gaps": [
+        "На PyPI пакета нет: ставится из git по закреплённому коммиту, сборка из исходников (uv).",
+        "Настоящий BPMN 2.0 и Mermaid требуют Chromium — в образ офиса не входят: BPMN рисуется диаграммой деятельности PlantUML.",
+        "Kroki слушает 127.0.0.1:8000 внутри контейнера офиса; при его отказе инструменты диаграмм не работают.",
+        "Установка идёт на том офиса (~/.local/share/office-mcp), образ при этом не меняется."
+      ],
+      "probe": {
+        "call": {
+          "tool": "list_diagram_types",
+          "arguments": {}
+        },
+        "error": {
+          "tool": "validate_uml",
+          "arguments": {
+            "diagram_type": "no-such-type",
+            "code": "@startuml\nAlice -> Bob\n@enduml"
+          }
+        },
+        "failure_prefixes": [
+          "Error:"
+        ]
+      },
+      "opencode": {
+        "protocol": "legacy"
+      },
+      "verified": {
+        "date": "2026-12-29",
+        "where": "офис (Debian 13), OpenCode из OpenChamber 2.11.2"
+      }
+    },
+    {
       "id": "windows",
       "name": "Windows (Windows-MCP)",
       "purpose": "Windows-стенд: экран, ввод, команды, файлы, приложения",
