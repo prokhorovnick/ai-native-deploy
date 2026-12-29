@@ -80,7 +80,7 @@ check_diagram "C4" structurizr 'workspace "Офис" {
     }
   }
 }'
-check_diagram "BPMN (деятельность)" plantuml '@startuml
+check_diagram "BPMN (деятельность PlantUML)" plantuml '@startuml
 start
 :Запрос;
 if (Проверка?) then (да)
@@ -90,6 +90,25 @@ else (нет)
 endif
 stop
 @enduml'
+check_diagram "BPMN 2.0" bpmn '<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="defs" targetNamespace="http://example.com/bpmn">
+<bpmn:process id="proc" isExecutable="true">
+<bpmn:startEvent id="start"><bpmn:outgoing>flow1</bpmn:outgoing></bpmn:startEvent>
+<bpmn:task id="task" name="Обработка"><bpmn:incoming>flow1</bpmn:incoming><bpmn:outgoing>flow2</bpmn:outgoing></bpmn:task>
+<bpmn:endEvent id="end"><bpmn:incoming>flow2</bpmn:incoming></bpmn:endEvent>
+<bpmn:sequenceFlow id="flow1" sourceRef="start" targetRef="task" />
+<bpmn:sequenceFlow id="flow2" sourceRef="task" targetRef="end" />
+</bpmn:process>
+<bpmndi:BPMNDiagram id="diagram">
+<bpmndi:BPMNPlane id="plane" bpmnElement="proc">
+<bpmndi:BPMNShape id="s_start" bpmnElement="start"><dc:Bounds x="150" y="80" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_task" bpmnElement="task"><dc:Bounds x="240" y="63" width="100" height="70" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_end" bpmnElement="end"><dc:Bounds x="400" y="80" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNEdge id="e1" bpmnElement="flow1"><di:waypoint x="186" y="98" /><di:waypoint x="240" y="98" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="e2" bpmnElement="flow2"><di:waypoint x="340" y="98" /><di:waypoint x="400" y="98" /></bpmndi:BPMNEdge>
+</bpmndi:BPMNPlane>
+</bpmndi:BPMNDiagram>
+</bpmn:definitions>'
 check_diagram "UX wireframe" plantuml '@startsalt
 {
   Login | "user@host"

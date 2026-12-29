@@ -139,7 +139,7 @@ office-mcp apply uml-mcp --project /data/projects/<имя>
 |---|---|---|
 | PlantUML | `kroki plantuml` | класс, последовательность, диаграмма деятельности, развёртывание |
 | C4 | `kroki structurizr`, `kroki c4plantuml` | C4-Context/Container/Component; `c4plantuml` требует `!include` и работает в safe-режиме Kroki |
-| BPMN | `kroki plantuml` | диаграмма деятельности PlantUML; настоящий BPMN 2.0 не входит (нужен Chromium) |
+| BPMN | `kroki bpmn` | настоящий BPMN 2.0 (XML): компаньон bpmn-js с headless Chromium |
 | UX wireframes | `kroki plantuml` | PlantUML `salt` |
 | State diagram | `kroki plantuml` | |
 | Mindmap | `kroki plantuml` | PlantUML `@startmindmap` |

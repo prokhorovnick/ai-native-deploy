@@ -47,5 +47,23 @@ else
   tail -n 20 "$kroki_log" >&2 || true
 fi
 
+# Компаньон BPMN: приложение bpmn-js с headless Chromium. Kroki делегирует ему тип bpmn (порт 8003).
+# Chromium на старте прогревается, поэтому ждём дольше.
+bpmn_log=/var/run/office/kroki-bpmn.log
+setpriv --reuid="$U" --regid="$U" --init-groups --inh-caps=-all \
+  env HOME="$H" USER="$U" /usr/local/bin/node /usr/local/kroki-bpmn/src/index.js >"$bpmn_log" 2>&1 &
+bpmn_pid=$!
+for _ in $(seq 1 60); do
+  if (exec 3<>/dev/tcp/127.0.0.1/8003) 2>/dev/null; then break; fi
+  if ! kill -0 "$bpmn_pid" 2>/dev/null; then break; fi
+  sleep 1
+done
+if (exec 3<>/dev/tcp/127.0.0.1/8003) 2>/dev/null; then
+  echo "Компаньон BPMN готов: 127.0.0.1:8003"
+else
+  echo "! Компаньон BPMN не поднялся — тип bpmn не рисуется; журнал: ${bpmn_log}" >&2
+  tail -n 20 "$bpmn_log" >&2 || true
+fi
+
 exec setpriv --reuid="$U" --regid="$U" --init-groups --inh-caps=-all \
   env HOME="$H" USER="$U" GIT_CONFIG_GLOBAL="${H}/.config/git/config" bash /opt/office/files/start.sh

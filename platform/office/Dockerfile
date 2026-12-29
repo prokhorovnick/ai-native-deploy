@@ -2,8 +2,11 @@
 # Агенты приходят из репозитория харнесса и ставятся в проект (см. README).
 ARG OPENCHAMBER_IMAGE
 ARG KROKI_IMAGE
+ARG KROKI_BPMN_IMAGE
 # Kroki — шлюз отрисовки диаграмм. Из образа берём сервер и два движка (erd, d2).
 FROM ${KROKI_IMAGE} AS kroki
+# Компаньон Kroki для BPMN: приложение bpmn-js. Chromium ставим свой, node в образе уже есть.
+FROM ${KROKI_BPMN_IMAGE} AS kroki-bpmn
 FROM ${OPENCHAMBER_IMAGE}
 
 ARG PLANTUML_VERSION
@@ -17,7 +20,7 @@ USER root
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
       curl git iproute2 jq less mc procps python3 ripgrep \
-      default-jre-headless fonts-dejavu-core graphviz \
+      default-jre-headless fonts-dejavu-core graphviz chromium \
  && rm -rf /var/lib/apt/lists/*
 
 # PlantUML: jar из релиза upstream; версия и sha256 закреплены в platform/versions.env.
@@ -33,6 +36,15 @@ COPY --from=kroki /usr/local/kroki /usr/local/kroki
 COPY --from=kroki /usr/bin/erd /usr/bin/erd
 COPY --from=kroki /usr/bin/d2 /usr/bin/d2
 COPY --from=kroki /etc/kroki /etc/kroki
+
+# Компаньон BPMN: приложение bpmn-js из образа Kroki. Node и Chromium берём из образа офиса.
+# Симлинк @kroki/browser-instance относительный (../../../lib/browser-instance) — поэтому
+# библиотека копируется рядом, в /usr/local/kroki-bpmn/lib, и путь остаётся верным.
+COPY --from=kroki-bpmn /usr/local/kroki/src /usr/local/kroki-bpmn/src
+COPY --from=kroki-bpmn /usr/local/kroki/assets /usr/local/kroki-bpmn/assets
+COPY --from=kroki-bpmn /usr/local/kroki/node_modules /usr/local/kroki-bpmn/node_modules
+COPY --from=kroki-bpmn /usr/local/kroki/package.json /usr/local/kroki-bpmn/package.json
+COPY --from=kroki-bpmn /usr/local/lib/browser-instance /usr/local/kroki-bpmn/lib/browser-instance
 
 # Расширение OpenChamber «PlantUML»: исходники на закреплённом коммите; собранные файлы лежат в репозитории.
 RUN git init -q /opt/office/extensions/plantuml \
@@ -60,8 +72,16 @@ ENV KROKI_LISTEN=127.0.0.1:8000 \
     KROKI_ERD_BIN_PATH=/usr/bin/erd \
     KROKI_D2_BIN_PATH=/usr/bin/d2 \
     KROKI_COMMAND_TIMEOUT=10s \
+    KROKI_BPMN_HOST=127.0.0.1 \
+    KROKI_BPMN_PORT=8003 \
     KROKI_SERVER=http://127.0.0.1:8000 \
     MCP_OUTPUT_DIR=/data/.diagrams
+
+# Компаньон BPMN: приложение bpmn-js рисует в headless Chromium (--no-sandbox задан у Kroki).
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    XDG_CONFIG_HOME=/tmp/config \
+    XDG_CACHE_HOME=/tmp/cache \
+    KROKI_BPMN_CONVERT_TIMEOUT=15000
 
 ENV PATH=/opt/office/bin:/home/openchamber/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     OPENCHAMBER_API_ONLY=true \
